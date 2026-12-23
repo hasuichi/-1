@@ -1030,6 +1030,8 @@ const ARTISTIC_DETAILS: Array<[RegExp, string[]]> = [
     '纸页边缘轻轻翘起，斜光在纸面铺开一层温软的浅色',
     '翻起的纸角带出一道细影，落在相邻的一页上',
     '纸纤维在侧光里显出细密起伏，边角微微卷着',
+    '旧纸泛着淡淡的米黄，字迹在光里若隐若现，像被时间轻轻按平',
+    '一页纸悬在半空，细小的尘粒在光柱里缓缓浮起又落下',
   ]],
   [/金属|栏杆|铁|锁|钥|铜/, [
     '金属边沿掠过一线冷光，细小的磨痕隐约可见',
@@ -1040,6 +1042,8 @@ const ARTISTIC_DETAILS: Array<[RegExp, string[]]> = [
     '木纹顺着边角蜿蜒，旧漆在光下透出温润的哑光',
     '桌面上一道浅浅旧痕，被侧光悄悄勾出轮廓',
     '木件的棱角磨得圆润，细微的纹理在光影里慢慢显出来',
+    '经年摩挲的木面泛着柔和的光，把四周的安静也一并收住',
+    '木纹里藏着深浅不一的年轮，像把漫长日子都压进了这一方平面',
   ]],
   [/布|伞|衣|帘|塑料|雨披/, [
     '布面垂下柔软的褶皱，边缘在微风里轻轻晃了一下',
@@ -1050,11 +1054,13 @@ const ARTISTIC_DETAILS: Array<[RegExp, string[]]> = [
     '玻璃边缘凝着一点亮光，把旁边的轮廓轻轻映出来',
     '光滑的瓷面留下一道浅浅反光，像替这一刻停了半秒',
     '透亮的器壁里晃着淡淡的光，细小的水痕贴在边沿',
+    '薄薄一层玻璃把远处的轮廓揉得柔软，光在其上停了片刻',
   ]],
   [/积水|水|雪|冰/, [
     '水面映出相邻物件的模糊倒影，细纹轻轻散开',
     '浅浅的水光贴着地面铺开，把附近的轮廓轻轻收了进去',
     '薄薄一层湿意泛着微亮，映出一点安静的影子',
+    '水光贴着边缘轻轻起伏，把邻近的轮廓折成一段柔软的倒影',
   ]],
 ]
 const ARTISTIC_DETAIL = (focus: string, seed: number): string => {
@@ -1077,7 +1083,7 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     ? beat.supporting : (fallbackProps.find(p => p !== focus) || focus)
   const safeBeat: ScriptBeat = { ...beat, focus, supporting }
   const body = `${beat.action}${beat.effect}`
-  const budget = Math.max(34, Math.round((beat.duration || 4) * 15))
+  const budget = Math.max(78, Math.round((beat.duration || 4) * 30))
   const needsTheme = !body.includes(analysis.coreObject) || !body.includes(analysis.coreAction)
 
   // 优先级：剧本动作 > 画面效果 > 取景骨架 > 主题落实句；时长不足时先舍弃取景套话
@@ -1087,7 +1093,7 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     { text: beat.keywordCue || '', priority: 1 },
     { text: frame ? fillVisual(frame, safeBeat) : neutralFrame(shotSize, safeBeat), priority: 2 },
     ...(needsTheme && beat.themeBeat ? [{ text: beat.themeBeat, priority: 3 }] : []),
-    ...((beat.duration || 4) >= 6
+    ...((beat.duration || 4) >= 3
       ? [{ text: ARTISTIC_DETAIL(focus, beat.index + (beat.variant || 0)), priority: 4 }]
       : []),
   ]
@@ -1395,16 +1401,21 @@ export async function buildScriptPlanAsync(
 ): Promise<ScriptPlan> {
   let plan = buildScriptPlan(params, analysis, category, count, arcs, selected, research?.nouns || [], durations)
   if (modelConfig?.enabled && modelConfig.apiKey && modelConfig.model) {
-    try {
-      onStage?.('正在由外接模型构思剧本')
-      const prompt = buildModelPrompt(params, analysis, category, count, arcs, selected, research, durations)
-      const raw = await requestScriptFromModel(modelConfig, prompt, signal)
-      const model = parseModelScript(raw)
-      if (model?.beats?.length) {
-        plan = mergeModelScript(plan, model, analysis, params, selected)
+    const prompt = buildModelPrompt(params, analysis, category, count, arcs, selected, research, durations)
+    // 优先外接模型；首次请求失败时重试一次，仍不可用才静默回退本地剧本
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal?.aborted) break
+      try {
+        onStage?.(attempt === 0 ? '正在由外接模型构思剧本' : '正在重试外接模型剧本生成')
+        const raw = await requestScriptFromModel(modelConfig, prompt, signal)
+        const model = parseModelScript(raw)
+        if (model?.beats?.length) {
+          plan = mergeModelScript(plan, model, analysis, params, selected)
+          break
+        }
+      } catch {
+        // 网络抖动或临时超时：再试一次，仍失败则不阻塞生成
       }
-    } catch {
-      // 外接模型不可用或超时：静默回退本地剧本，不阻塞生成
     }
   }
   onStage?.('正在按剧本生成规则检查并修订逻辑与画面可行性')

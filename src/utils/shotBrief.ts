@@ -11,6 +11,7 @@ import { buildPrompt } from './prompt'
 import { extractNounPhrases } from './wordClass'
 import { resolveStyleProfile, type StyleProfile } from './styleProfiles'
 import { resolveVideoCategory, type VideoCategoryProfile } from './videoCategories'
+import { visualSimilarity } from './visualSanity'
 import type { ScriptBeat } from './scriptPlanner'
 
 // 把剧本书面语转成日常口语，去掉技术词与文学腔，只留「谁在用做什么、看到什么」
@@ -234,8 +235,12 @@ export function buildPromptSuggestion(
   lighting: string,
   description: string
 ): string {
-  const lead = trimEndPunctuation(brief || description).slice(0, 26)
-  return `${lead}｜${shotSize}·${cameraMove}·${lighting.split('（')[0]}｜${description.slice(0, 24)}`
+  const lead = trimEndPunctuation(brief || description)
+  const clauses = description.split(/[；;。]/).map(s => s.trim()).filter(Boolean)
+  const extra = clauses.filter(c => visualSimilarity(c, lead) < 0.65).slice(0, 2).join('；')
+  const light = lighting.split(/[（；;]/)[0].trim()
+  const base = `${lead}｜${shotSize}·${cameraMove}·${light}`
+  return extra ? `${base}｜${extra}` : base
 }
 
 export type VisualChange = 'brief' | 'description' | 'shotSize' | 'cameraMove' | 'lighting' | 'prompt' | 'none'

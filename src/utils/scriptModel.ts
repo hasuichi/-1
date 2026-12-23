@@ -9,7 +9,7 @@ export type { ScriptModelConfig } from '../types'
 const STORAGE_KEY = 'storyboard_script_model_config_v1'
 
 export const DEFAULT_SCRIPT_MODEL: ScriptModelConfig = {
-  enabled: false,
+  enabled: true,
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
   model: 'gpt-4o-mini',
@@ -107,7 +107,16 @@ const ARC_NAME: Record<Arc, string> = {
   ending: '收束（结局：动作落定，留下具体可见的结果与痕迹，回扣主题）',
 }
 
-const SYSTEM_PROMPT = `你是一名专业分镜剧本作家。你的任务是先写出一份严谨、具体、可拍摄的中文分镜剧本，供下游拆解为逐镜画面描述。
+// 文学与美学专业准则：以具体物象承载情绪，用光影、材质、留白与节奏塑造画面质感
+const LITERARY_CRAFT = `文学与影像美学准则：
+1. 以物载情：不写「悲伤、温暖、压抑」等抽象标签，改以物件的距离、姿态、材质磨损、光斑位置与停顿长度来暗示，让观众自己读出意味。
+2. 感官层次：每镜可安排一处可入画的感官细节（纸页翘起的弧度、木纹在侧光里的起伏、玻璃上浅浅的水痕、金属边沿一线冷光），但须与剧情推进有关，不为华丽而堆砌。
+3. 留白与对照：开篇留出空间与余地，发展靠细节位移累积张力，高潮以一处小而确定的动作收束，结尾用呼应或留白回扣主题；前后镜在疏密、明暗、远近上形成节奏对照。
+4. 克制与可信：人物动机来自处境而非巧合，不突然得知不该知道的信息；无人物时不出现人物痕迹，以空间、光线、声音与时间推动变化。
+5. 文字质感：句式长短随镜头时长与弧线变化，短镜一句到底，长镜可有主次两层；避免排比口号、强行煽情、玄虚比喻与结尾说教。`
+
+const SYSTEM_PROMPT = `你是一名专业分镜剧本作家。你的任务是先写出一份严谨、具体、可拍摄且具备文学质感的中文分镜剧本，供下游拆解为逐镜画面描述。
+${LITERARY_CRAFT}
 必须严格遵守以下程序剧本生成规则：
 ${SCRIPT_RULES_TEXT}
 硬性要求：
@@ -158,6 +167,7 @@ export function buildModelPrompt(
     listAssumptions(params, analysis, category.label).length
       ? `合理假设（不得写成既定事实）：${listAssumptions(params, analysis, category.label).join('；')}` : '',
     research?.context ? `联网检索参考资料（仅作真实性参考，不得偏离主题）：${research.context}` : '',
+    `文学与美学要求：${LITERARY_CRAFT}`,
     '',
     `四幕结构：${(['opening', 'development', 'climax', 'ending'] as Arc[]).map((a, i) => `${i + 1}. ${ARC_NAME[a]}`).join('；')}`,
     `共 ${count} 镜，逐镜幕别：${arcs.join(' → ')}`,

@@ -197,17 +197,35 @@ function composeDialogue(
     const detailClean = detail.replace(/人物|她|他|脚步|双手|面部|指尖/g, '').trim()
     // 位置/间距类套话不适合直接念成旁白，改用自然观察句
     const positional = /位于|停在|留在原处|位置|间距|相接|纵深处|一侧/.test(detailClean)
+    // 位置类细节不适合直接织进抒情句，改用不含具体位置的意象句
+    const safeDetail = positional ? '' : detailClean
+    const literaryArc: Record<Arc, string[]> = {
+      opening: [
+        `光先落在${focus}上，四周还留着未醒的安静。`,
+        `${focus}静静待着，像在等一个迟来的起头。`,
+      ],
+      development: [
+        safeDetail ? `${safeDetail}，一点细微的变动牵动了整片安静。` : `变化沿着${focus}的边缘慢慢铺开，没有谁惊动它。`,
+        `变化沿着${focus}的边缘慢慢铺开，没有谁惊动它。`,
+      ],
+      climax: [
+        safeDetail ? `就在这一瞬，${safeDetail}。` : '所有沉默都收在这一下里，才有了这一瞬。',
+        `所有沉默都收在${focus}上，才有了这一下。`,
+      ],
+      ending: [
+        safeDetail ? `${safeDetail}，余下的部分交给光。` : '一切慢下来，光把这一刻的痕迹留在原处。',
+        `一切慢下来，${focus}把这一刻的痕迹留在原处。`,
+      ],
+    }
     const candidates = positional
       ? [
+          literaryArc[arc][(index + seed) % literaryArc[arc].length],
           NO_CHARACTER_NARRATION[arc][(index + seed) % NO_CHARACTER_NARRATION[arc].length],
-          `${focus}静静待着，光慢慢移过它旁边。`,
-          `只有${focus}在一旁，周围安静下来。`,
         ]
       : [
-          detailClean ? `${detailClean}。` : '',
-          detailClean ? `画面里，${detailClean}。` : '',
-          `${focus}停在那里，时间像慢了半拍。`,
-          `只剩${focus}和周围的光，静静待着。`,
+          safeDetail ? `${safeDetail}，余下的安静留在光里。` : '',
+          ...literaryArc[arc],
+          safeDetail ? `${safeDetail}。` : '',
         ]
     const natural = candidates.find(s =>
       s && s.length <= 32 && !usedLines.has(s) && !/关于|主题|故事|镜头|观众|没有人物|NARRATION/.test(s)

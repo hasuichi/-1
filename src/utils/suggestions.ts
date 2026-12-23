@@ -116,6 +116,9 @@ export function groupKeywordsByAngle(items: string[]): Record<KeywordAngle, stri
 const GENERIC_THEME_GRAM = /清晨|黄昏|深夜|夜晚|雨夜|午后|黎明|春日|夏日|秋日|冬日|早晨|傍晚|晴天|雨天|雪后|季节|时光/
 
 // 关键词相关度评分：具体内容中的双字锚权重最高，主题中的泛指时间词权重最低
+// 核心物件 + 泛化后缀的回声词（如「旧书店道具」「旧书店细节」），与主题/具体内容无新增信息
+const CORE_ECHO_TAIL = /(?:道具|器物|配件|清单|相关|细节|位置|材质|边缘|局部|光影|之中|之间|里面|周围|特写|画面|场景|描写|介绍|图片)$/
+
 export function keywordRelevance(
   term: string,
   theme: string,
@@ -128,22 +131,30 @@ export function keywordRelevance(
   // 未锚定的泛化门框/木箱类词一律否决，避免「清晨的木质门」这类跑题联想混入
   if (unanchoredGenericProp(term, anchorText)) return -1
   let score = 0
-  if (coreObject && term.includes(coreObject)) score += 6
-  if (coreAction && term.includes(coreAction)) score += 3
+  const coreHit = Boolean(coreObject && term.includes(coreObject))
+  const actionHit = Boolean(coreAction && term.includes(coreAction))
   const specificGrams = themeGrams(specificContent, '', '')
-  score += specificGrams.filter(g => term.includes(g)).length * 3
+  const specificHit = specificGrams.filter(g => term.includes(g)).length
   const moodGrams = themeGrams(mood, '', '')
-  score += moodGrams.filter(g => term.includes(g)).length * 3
+  const moodHit = moodGrams.filter(g => term.includes(g)).length
   const themeGramsList = themeGrams(`${theme}${coreAction}`, coreObject, coreAction)
-  score += themeGramsList.filter(g => term.includes(g))
-    .reduce((sum, g) => sum + (GENERIC_THEME_GRAM.test(g) ? 1 : 2), 0)
+  const coreOwnGrams = new Set(themeGrams(coreObject, '', ''))
+  const otherThemeHit = themeGramsList.filter(g => term.includes(g) && !coreOwnGrams.has(g)).length
+
+  // 仅重复核心物件且无具体内容/动作/情绪/其他主题锚点支撑，判为回声词，严格剔除
+  if (coreHit && specificHit === 0 && moodHit === 0 && !actionHit && otherThemeHit === 0) return -1
+  if (coreHit && CORE_ECHO_TAIL.test(term) && specificHit === 0 && moodHit === 0 && !actionHit) return -1
+
+  if (coreHit) score += 3
+  if (actionHit) score += 4
+  // 具体内容锚点权重最高，保证关键词与用户填写的具体内容强相关
+  score += specificHit * 4
+  score += moodHit * 4
+  score += otherThemeHit * 2
   // 仅命中泛指时间/天气词而无主题实体锚点，视为弱相关
-  if (score > 0 && !specificGrams.some(g => term.includes(g)) &&
-      !moodGrams.some(g => term.includes(g)) &&
-      !(coreObject && term.includes(coreObject)) &&
-      !(coreAction && term.includes(coreAction)) &&
+  if (score > 0 && specificHit === 0 && moodHit === 0 && !coreHit && !actionHit &&
       themeGramsList.filter(g => term.includes(g)).every(g => GENERIC_THEME_GRAM.test(g))) {
-    score -= 2
+    score -= 3
   }
   if (term.length < 3) score -= 1
   if (term.length > 12) score -= 1
@@ -182,11 +193,17 @@ export function extractWebSuggestions(
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
     .map(([term]) => term)
   const out: string[] = []
+  let coreCluster = 0
+  const coreLimit = Math.max(12, Math.floor(800 * 0.28))
   for (const term of ranked) {
     // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
     if (out.some(prev => visualSimilarity(term, prev) >= dedupeThreshold)) continue
+    const hitsCore = Boolean(coreObject && term.includes(coreObject))
+    // 限制「核心物件 + 词」的占比，给具体内容、动作、情绪、场景与关系类关键词留出空间
+    if (hitsCore && coreCluster >= coreLimit) continue
     out.push(term)
-    if (out.length >= 800) break
+    if (hitsCore) coreCluster++
+    if (out.length >= 1200) break
   }
   return out
 }
@@ -194,14 +211,14 @@ export function extractWebSuggestions(
 // 多角度、不同词性的检索词矩阵：同时以主题与具体内容为锚点，覆盖
 // 物件名词 / 动作动词 / 情绪形容 / 场景空间 / 关系互动 / 材质纹理 / 时间光线 / 感官细节
 const ANGLE_GROUPS: Array<{ pos: string; patterns: string[] }> = [
-  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品', '{a} 随身物件'] },
-  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么', '{a} 动作 结果'] },
-  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容', '{t} 气氛 形容词'] },
-  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置', '{t} 空间 层次'] },
-  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化', '{t} 联系 对照'] },
-  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓', '{a} 光泽 肌理'] },
-  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比', '{t} 时间 流逝'] },
-  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部', '{a} 温度 触感'] },
+  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品', '{a} 随身物件', '{s} 物件'] },
+  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么', '{a} 动作 结果', '{s} 动作'] },
+  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容', '{t} 气氛 形容词', '{s} 情绪'] },
+  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置', '{t} 空间 层次', '{s} 场景'] },
+  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化', '{t} 联系 对照', '{s} 前后'] },
+  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓', '{a} 光泽 肌理', '{s} 材质'] },
+  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比', '{t} 时间 流逝', '{s} 光影'] },
+  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部', '{a} 温度 触感', '{s} 声音'] },
 ]
 
 export function buildSearchQueries(
@@ -230,7 +247,7 @@ export function buildSearchQueries(
   // 每个角度取 4 条模板并按 refreshIndex 轮换顺序与锚点，单次检索量大幅扩大且每次角度组合不同
   for (let g = 0; g < ANGLE_GROUPS.length; g++) {
     const group = ANGLE_GROUPS[(g + refreshIndex) % ANGLE_GROUPS.length]
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 5; k++) {
       const pattern = group.patterns[(refreshIndex * 3 + g + k) % group.patterns.length]
       const a = anchors[(refreshIndex + g + k) % anchors.length]
       q.push(fill(pattern, a))
@@ -244,7 +261,7 @@ export function buildSearchQueries(
     const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
     q.push(`${s1} 相关`, `${anchor} ${s2} 细节`, `${s2} 变化`)
   }
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 44)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 52)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
