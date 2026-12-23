@@ -1,7 +1,7 @@
 import { searchWebMultiSource, type SearchResult } from './search'
 import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
-import { visualSimilarity } from './visualSanity'
+import { visualSignature, visualSimilarity } from './visualSanity'
 
 // ---------- 联网检索产生关键词（不限名词，不使用本地泛化词库） ----------
 function cleanTitle(raw: string): string {
@@ -186,7 +186,7 @@ export function extractWebSuggestions(
     // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
     if (out.some(prev => visualSimilarity(term, prev) >= dedupeThreshold)) continue
     out.push(term)
-    if (out.length >= 400) break
+    if (out.length >= 800) break
   }
   return out
 }
@@ -194,14 +194,14 @@ export function extractWebSuggestions(
 // 多角度、不同词性的检索词矩阵：同时以主题与具体内容为锚点，覆盖
 // 物件名词 / 动作动词 / 情绪形容 / 场景空间 / 关系互动 / 材质纹理 / 时间光线 / 感官细节
 const ANGLE_GROUPS: Array<{ pos: string; patterns: string[] }> = [
-  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品'] },
-  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么'] },
-  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容'] },
-  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置'] },
-  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化'] },
-  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓'] },
-  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比'] },
-  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部'] },
+  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品', '{a} 随身物件'] },
+  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么', '{a} 动作 结果'] },
+  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容', '{t} 气氛 形容词'] },
+  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置', '{t} 空间 层次'] },
+  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化', '{t} 联系 对照'] },
+  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓', '{a} 光泽 肌理'] },
+  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比', '{t} 时间 流逝'] },
+  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部', '{a} 温度 触感'] },
 ]
 
 export function buildSearchQueries(
@@ -227,24 +227,24 @@ export function buildSearchQueries(
 
   const q: string[] = [t, ...(spec ? [spec] : []), ...specNouns, ...themeNouns]
   if (m) q.push(`${anchor} ${m}`)
-  // 每个角度按 refreshIndex 轮换模板与锚点，保证单次覆盖面大且多次检索不重复
+  // 每个角度取 4 条模板并按 refreshIndex 轮换顺序与锚点，单次检索量大幅扩大且每次角度组合不同
   for (let g = 0; g < ANGLE_GROUPS.length; g++) {
     const group = ANGLE_GROUPS[(g + refreshIndex) % ANGLE_GROUPS.length]
-    for (let k = 0; k < 2; k++) {
-      const pattern = group.patterns[(refreshIndex * 2 + g + k) % group.patterns.length]
+    for (let k = 0; k < 4; k++) {
+      const pattern = group.patterns[(refreshIndex * 3 + g + k) % group.patterns.length]
       const a = anchors[(refreshIndex + g + k) % anchors.length]
       q.push(fill(pattern, a))
     }
   }
   // 从已检索词派生新检索词，打破重复检索陷入同一批联想结果的问题
-  const offsets = ['细节', '状态', '变化', '局部', '痕迹', '轮廓', '前后', '对照']
+  const offsets = ['细节', '状态', '变化', '局部', '痕迹', '轮廓', '前后', '对照', '材质', '声音']
   q.push(`${anchor} ${offsets[Math.abs(refreshIndex) % offsets.length]}`)
   if (seen.length) {
     const s1 = seen[Math.abs(refreshIndex * 2) % seen.length]
     const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
-    q.push(`${s1} 相关`, `${anchor} ${s2} 细节`)
+    q.push(`${s1} 相关`, `${anchor} ${s2} 细节`, `${s2} 变化`)
   }
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 28)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 44)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
@@ -262,7 +262,7 @@ export async function fetchWebSuggestionPool(
   const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude)
   const collected: SearchResult[] = []
   let succeeded = 0
-  const batchSize = 8
+  const batchSize = 10
   for (let start = 0; start < queries.length; start += batchSize) {
     if (signal?.aborted) return []
     const batch = queries.slice(start, start + batchSize)
@@ -285,7 +285,7 @@ export async function fetchWebSuggestionPool(
   if (succeeded === 0) throw new Error('联网检索失败')
   // 新词不足时放宽字面去重，确保多次重新检索仍可产出不同关键词
   let pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.84)
-  if (pool.length < 12 && exclude.length) {
+  if (pool.length < 16 && exclude.length) {
     pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.94)
   }
   const seen = new Set(exclude)
@@ -293,7 +293,27 @@ export async function fetchWebSuggestionPool(
   const head = refreshIndex === 0
     ? [coreObject, theme, ...extractNounPhrases(specificContent).slice(0, 2)].filter(isValidKeyword)
     : []
-  const rest = pool.filter(item => !head.includes(item) && !seen.has(item))
+  // 与已检索词做相似度过滤，保证「重新检索」得到的是不同关键词而非近义换皮
+  const seenGrams = exclude.map(s => visualSignature(s))
+  const similarToSeen = (term: string, threshold: number): boolean => {
+    const a = visualSignature(term)
+    if (!a.size) return false
+    return seenGrams.some(b => {
+      if (!b.size) return false
+      let shared = 0
+      for (const g of a) if (b.has(g)) shared++
+      return shared / Math.min(a.size, b.size) >= threshold
+    })
+  }
+  let rest = pool.filter(item =>
+    !head.includes(item) && !seen.has(item) && !similarToSeen(item, 0.82)
+  )
+  if (rest.length < 8 && exclude.length) {
+    rest = pool.filter(item => !head.includes(item) && !seen.has(item) && !similarToSeen(item, 0.93))
+  }
+  if (rest.length < 4 && exclude.length) {
+    rest = pool.filter(item => !head.includes(item) && !seen.has(item))
+  }
   // 按角度轮转交织，且起始角度随 refreshIndex 变化，每次检索都覆盖不同词性
   const buckets = groupKeywordsByAngle(rest)
   const angles: KeywordAngle[] = ['object', 'action', 'mood', 'scene', 'relation']
@@ -309,15 +329,15 @@ export async function fetchWebSuggestionPool(
   return Array.from(new Set([...head.filter(item => !seen.has(item)), ...interleaved]))
 }
 
-export const SUGGESTIONS_PER_ROUND = 32
-const SUGGESTION_ROUND_STEP = 16
+export const SUGGESTIONS_PER_ROUND = 40
+const SUGGESTION_ROUND_STEP = 20
 
 export function totalSuggestionRounds(pool: string[]): number {
   if (!pool.length) return 1
   return Math.max(1, Math.ceil(pool.length / SUGGESTION_ROUND_STEP))
 }
 
-// 轮次重叠滑动：每轮展示 20 个、步进 10 个，保证「换一个」始终带来新组合且覆盖全部池
+// 轮次重叠滑动：每轮展示 40 个、步进 20 个，保证「换一个」始终带来新组合且覆盖全部池
 export function getSuggestionRound(pool: string[], roundIndex: number): string[] {
   if (!pool.length) return []
   const rounds = totalSuggestionRounds(pool)
