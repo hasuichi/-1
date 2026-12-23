@@ -83,9 +83,9 @@ export function sanitizeVisualDescription(description: string, opts: VisualSanit
 
     // 景别与内容粒度严格一致：远景不写局部细节，近景不写宏大取景，特写不写全身/地平线
     if (far && (MICRO_DETAIL.test(c) || CLOSE_ACTION.test(c))) {
-      c = `${opts.focus}与${opts.supporting}在远处轮廓清楚，前后位置关系分明`
+      c = `远处${opts.focus}与${opts.supporting}的轮廓叠成前后两层`
     } else if (wide && MICRO_DETAIL.test(c)) {
-      c = `${opts.focus}与${opts.supporting}的轮廓和前后层次清晰可辨`
+      c = `${opts.focus}与${opts.supporting}的轮廓一前一后缓缓铺开`
     }
     if (close && MACRO_FRAME.test(c)) continue
     if (medium && /地平线|铺满整个画幅|俯瞰|极小的人形|约占五分之一/.test(c)) continue
@@ -100,7 +100,7 @@ export function sanitizeVisualDescription(description: string, opts: VisualSanit
         `^${escaped}[^，；]{0,12}(?:倾倒|滑向|移位|移开|放回|挪开|推至|扣住|握住|拿起|扶住|摆弄|移动|安置|紧紧相接|挪至|移至)`
       )
       if (actingOnFixed.test(c)) {
-        c = `${fixed}保持原位，边缘与相邻物件的间距清晰可辨`
+        c = `${fixed}停在原处，边缘与相邻物件之间留着一线安静的距离`
       }
     }
     if (liquidFocus && SOLID_MATERIAL.test(c)) {

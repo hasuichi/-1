@@ -65,6 +65,12 @@ interface YoudaoSuggest {
   data?: { entries?: YoudaoEntry[] }
 }
 
+interface BingSuggest {
+  AS?: {
+    Results?: Array<{ Suggests?: Array<{ Txt?: string }> }>
+  }
+}
+
 function toResults(terms: string[], explain?: (term: string) => string): SearchResult[] {
   return Array.from(new Set(terms.map(stripHtml).filter(Boolean))).map(title => ({
     title,
@@ -73,15 +79,27 @@ function toResults(terms: string[], explain?: (term: string) => string): SearchR
   }))
 }
 
-// 百度搜索联想：国内稳定可达，返回与输入词真实相关的关键词（不限于名词）
+// 百度搜索联想：必须显式 ie=utf-8，否则默认 GBK 编码在浏览器 JSONP 中解码为中文乱码
 async function searchBaiduSuggest(q: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const data = await fetchJsonp<BaiduSuggest>(
-    `https://suggestion.baidu.com/su?wd=${encodeURIComponent(q)}`,
+    `https://suggestion.baidu.com/su?wd=${encodeURIComponent(q)}&ie=utf-8`,
     'cb',
     signal
   )
   if (!data || !Array.isArray(data.s)) throw new Error('百度联想返回为空')
   return toResults(data.s.filter(s => s !== q))
+}
+
+// 必应搜索联想：第三个独立来源，中文 UTF-8 编码，补充百度/有道未覆盖的搭配词
+async function searchBingSuggest(q: string, signal?: AbortSignal): Promise<SearchResult[]> {
+  const data = await fetchJsonp<BingSuggest>(
+    `https://api.bing.com/qsonhs.aspx?type=cb&q=${encodeURIComponent(q)}`,
+    'cb',
+    signal
+  )
+  const terms = (data?.AS?.Results || []).flatMap(r => (r.Suggests || []).map(s => s.Txt || ''))
+  if (!terms.length) throw new Error('必应联想返回为空')
+  return toResults(terms.filter(s => s !== q))
 }
 
 // 有道搜索联想：第二个独立联网来源，提供词条与释义
@@ -116,7 +134,7 @@ async function searchWikipedia(q: string, signal?: AbortSignal): Promise<SearchR
 export async function searchWeb(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const q = query.trim()
   if (!q) return []
-  const sources = [searchBaiduSuggest, searchYoudaoSuggest, searchWikipedia]
+  const sources = [searchBaiduSuggest, searchBingSuggest, searchYoudaoSuggest, searchWikipedia]
   let lastError: unknown = null
   for (const source of sources) {
     if (signal?.aborted) return []
@@ -151,7 +169,7 @@ export async function searchWebMultiSource(
   const q = query.trim()
   if (!q) return []
   const sources: Array<(q: string, signal?: AbortSignal) => Promise<SearchResult[]>> = [
-    searchBaiduSuggest, searchYoudaoSuggest,
+    searchBaiduSuggest, searchBingSuggest, searchYoudaoSuggest,
   ]
   if (includeWikipedia) sources.push(searchWikipediaBounded)
   const settled = await Promise.allSettled(sources.map(source => source(q, signal)))

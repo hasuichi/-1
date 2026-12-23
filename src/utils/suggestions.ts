@@ -132,6 +132,8 @@ export function keywordRelevance(
   if (unanchoredGenericProp(term, anchorText)) return -1
   let score = 0
   const coreHit = Boolean(coreObject && term.includes(coreObject))
+  // 主题若为「修复一只旧怀表」这类动宾短语，核心对象「怀表」是 coreObject 的子串，须视为强锚点
+  const corePartHit = Boolean(coreObject && coreObject.includes(term) && term.length >= 2)
   const actionHit = Boolean(coreAction && term.includes(coreAction))
   const specificGrams = themeGrams(specificContent, '', '')
   const specificHit = specificGrams.filter(g => term.includes(g)).length
@@ -146,6 +148,7 @@ export function keywordRelevance(
   if (coreHit && CORE_ECHO_TAIL.test(term) && specificHit === 0 && moodHit === 0 && !actionHit) return -1
 
   if (coreHit) score += 3
+  if (corePartHit) score += 5
   if (actionHit) score += 4
   // 具体内容锚点权重最高，保证关键词与用户填写的具体内容强相关
   score += specificHit * 4
@@ -162,6 +165,80 @@ export function keywordRelevance(
 }
 
 // 从联网搜索结果中提取与主题相关的关键词（不限名词），按相关度排序并去重
+// 词性/句法边界校验：杜绝「照书架」「的旧书」「旧书店道具」「翻书声怎么」等残缺或噪声词
+const BROKEN_BOUNDARY =
+  /^(的|了|着|过|在|和|与|或|及|并|而|且|把|被|让|从|向|往|给|对|将|正|又|再|很|更|最)|(的|了|着|过|在|和|与|或|及|并|而|且|把|被|让|从|向|往|给|对|将)$/
+const VERB_OBJECT_FRAGMENT = /^(照|映|铺|落|送|推|带|握|摆|放|拿|取|看|听|写|翻|擦|开|关|走|进|出|到|站|坐|停)[^，。；、]{0,2}(书|桌|门|窗|地|墙|灯|箱|椅|台)$/
+const SCENE_TAIL = /(空间|场景|角落|街|巷|屋|室|场|站|边|旁|处|里|中|上|下|口|道|路|面|台|铺|店|园|院|楼|层)$/
+
+export interface KeywordValidity {
+  valid: boolean
+  angle: KeywordAngle
+  score: number
+  reason?: string
+}
+
+// 关键词准入总闸：格式、词性、主题相关性、可叙事性四项全部通过才允许进入词池
+export function validateKeyword(
+  raw: string,
+  theme: string,
+  coreObject: string,
+  coreAction: string,
+  specificContent = '',
+  mood = ''
+): KeywordValidity {
+  const term = cleanTitle(raw)
+  if (!isValidKeyword(term)) return { valid: false, angle: 'object', score: -1, reason: '格式或噪声' }
+  if (BROKEN_BOUNDARY.test(term) || VERB_OBJECT_FRAGMENT.test(term)) {
+    return { valid: false, angle: 'object', score: -1, reason: '词性残缺' }
+  }
+  const anchorText = `${theme}${specificContent}`
+  if (unanchoredGenericProp(term, anchorText)) {
+    return { valid: false, angle: 'object', score: -1, reason: '未锚定泛化物' }
+  }
+  if (coreObject && term.includes(coreObject) && CORE_ECHO_TAIL.test(term) &&
+      !specificContent.includes(term) && !mood.includes(term)) {
+    return { valid: false, angle: 'object', score: -1, reason: '核心词回声' }
+  }
+  const score = keywordRelevance(term, theme, coreObject, coreAction, specificContent, mood)
+  if (score < 3) return { valid: false, angle: 'object', score, reason: '主题相关性不足' }
+  const angle = classifyKeywordAngle(term)
+  // 每个角度必须能被剧本以正确形式承接，否则即使相关也不算有效关键词
+  if (angle === 'object' && !isConcreteNoun(term)) {
+    return { valid: false, angle, score, reason: '非具象物件' }
+  }
+  if (angle === 'scene' && !isFixedObject(term) && !SCENE_TAIL.test(term) && !isConcreteNoun(term)) {
+    return { valid: false, angle, score, reason: '场景词不可定位' }
+  }
+  if (angle === 'action' && !ACTION_WORD.test(term) && !/(动|走|跑|翻|开|合|停|落|升|响|亮|暗|变|转|回|来|去|找|等|送|收|放|取|拾|推|拉|擦|写|读|看|听|说|望)/.test(term)) {
+    return { valid: false, angle, score, reason: '动作不明确' }
+  }
+  if (angle === 'mood' && !MOOD_WORD.test(term) && !/(感|氛围|气息|味道|静|暖|冷|轻|沉)/.test(term)) {
+    return { valid: false, angle, score, reason: '情绪不明确' }
+  }
+  return { valid: true, angle, score }
+}
+
+// 批量统计关键词有效性占比，用于验收「相关性有效性 ≥ 80%」
+export function keywordQualityReport(
+  pool: string[],
+  theme: string,
+  coreObject: string,
+  coreAction: string,
+  specificContent = '',
+  mood = ''
+): { total: number; valid: number; ratio: number; rejected: Array<{ term: string; reason?: string }> } {
+  const rejected: Array<{ term: string; reason?: string }> = []
+  let valid = 0
+  for (const term of Array.from(new Set(pool))) {
+    const v = validateKeyword(term, theme, coreObject, coreAction, specificContent, mood)
+    if (v.valid) valid++
+    else rejected.push({ term, reason: v.reason })
+  }
+  const total = Array.from(new Set(pool)).length
+  return { total, valid, ratio: total ? valid / total : 1, rejected }
+}
+
 export function extractWebSuggestions(
   results: SearchResult[],
   theme: string,
@@ -182,11 +259,10 @@ export function extractWebSuggestions(
       : [r.title]
     for (const raw of candidates) {
       const term = cleanTitle(raw)
-      if (!isValidKeyword(term) || scored.has(term) || seen.has(term)) continue
-      const score = keywordRelevance(term, theme, coreObject, coreAction, specificContent, mood)
-      // 严格相关性：须命中具体内容锚、核心对象/行为，或至少两个主题有效双字锚
-      if (score < 3 || unanchoredGenericProp(term, `${theme}${specificContent}`)) continue
-      scored.set(term, score)
+      if (scored.has(term) || seen.has(term)) continue
+      const validity = validateKeyword(term, theme, coreObject, coreAction, specificContent, mood)
+      if (!validity.valid) continue
+      scored.set(term, validity.score)
     }
   }
   const ranked = Array.from(scored.entries())
@@ -194,7 +270,7 @@ export function extractWebSuggestions(
     .map(([term]) => term)
   const out: string[] = []
   let coreCluster = 0
-  const coreLimit = Math.max(12, Math.floor(800 * 0.28))
+  const coreLimit = Math.max(20, Math.floor(2400 * 0.22))
   for (const term of ranked) {
     // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
     if (out.some(prev => visualSimilarity(term, prev) >= dedupeThreshold)) continue
@@ -203,7 +279,7 @@ export function extractWebSuggestions(
     if (hitsCore && coreCluster >= coreLimit) continue
     out.push(term)
     if (hitsCore) coreCluster++
-    if (out.length >= 1200) break
+    if (out.length >= 2400) break
   }
   return out
 }
@@ -211,14 +287,16 @@ export function extractWebSuggestions(
 // 多角度、不同词性的检索词矩阵：同时以主题与具体内容为锚点，覆盖
 // 物件名词 / 动作动词 / 情绪形容 / 场景空间 / 关系互动 / 材质纹理 / 时间光线 / 感官细节
 const ANGLE_GROUPS: Array<{ pos: string; patterns: string[] }> = [
-  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品', '{a} 随身物件', '{s} 物件'] },
-  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么', '{a} 动作 结果', '{s} 动作'] },
-  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容', '{t} 气氛 形容词', '{s} 情绪'] },
-  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置', '{t} 空间 层次', '{s} 场景'] },
-  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化', '{t} 联系 对照', '{s} 前后'] },
-  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓', '{a} 光泽 肌理', '{s} 材质'] },
-  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比', '{t} 时间 流逝', '{s} 光影'] },
-  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部', '{a} 温度 触感', '{s} 声音'] },
+  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品', '{a} 随身物件', '{s} 物件', '{a} 摆件', '{a} 用品'] },
+  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么', '{a} 动作 结果', '{s} 动作', '{a} 手势', '{t} 行为'] },
+  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容', '{t} 气氛 形容词', '{s} 情绪', '{m} 气息', '{t} 心境'] },
+  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置', '{t} 空间 层次', '{s} 场景', '{t} 角落', '{a} 方位'] },
+  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化', '{t} 联系 对照', '{s} 前后', '{a} 交错', '{t} 对照'] },
+  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓', '{a} 光泽 肌理', '{s} 材质', '{a} 触感', '{t} 磨痕'] },
+  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比', '{t} 时间 流逝', '{s} 光影', '{a} 晨昏', '{t} 时令'] },
+  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部', '{a} 温度 触感', '{s} 声音', '{a} 回响', '{t} 气息'] },
+  { pos: '状态变化', patterns: ['{a} 状态', '{a} 新旧 变化', '{s} 残留', '{a} 开启 合上', '{t} 前后 状态', '{a} 静止 移动', '{s} 痕迹', '{a} 完整 破损'] },
+  { pos: '意象联想', patterns: ['{t} 意象', '{a} 象征物', '{m} 画面', '{t} 记忆 物件', '{s} 联想', '{a} 隐喻', '{t} 氛围 元素', '{m} 物象'] },
 ]
 
 export function buildSearchQueries(
@@ -247,7 +325,7 @@ export function buildSearchQueries(
   // 每个角度取 4 条模板并按 refreshIndex 轮换顺序与锚点，单次检索量大幅扩大且每次角度组合不同
   for (let g = 0; g < ANGLE_GROUPS.length; g++) {
     const group = ANGLE_GROUPS[(g + refreshIndex) % ANGLE_GROUPS.length]
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < 6; k++) {
       const pattern = group.patterns[(refreshIndex * 3 + g + k) % group.patterns.length]
       const a = anchors[(refreshIndex + g + k) % anchors.length]
       q.push(fill(pattern, a))
@@ -261,7 +339,7 @@ export function buildSearchQueries(
     const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
     q.push(`${s1} 相关`, `${anchor} ${s2} 细节`, `${s2} 变化`)
   }
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 52)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 84)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
@@ -279,7 +357,7 @@ export async function fetchWebSuggestionPool(
   const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude)
   const collected: SearchResult[] = []
   let succeeded = 0
-  const batchSize = 10
+  const batchSize = 12
   for (let start = 0; start < queries.length; start += batchSize) {
     if (signal?.aborted) return []
     const batch = queries.slice(start, start + batchSize)
@@ -308,7 +386,8 @@ export async function fetchWebSuggestionPool(
   const seen = new Set(exclude)
   // 主题与具体内容核心名词优先（仅首次），确保关键词同时参考两者
   const head = refreshIndex === 0
-    ? [coreObject, theme, ...extractNounPhrases(specificContent).slice(0, 2)].filter(isValidKeyword)
+    ? [coreObject, theme, ...extractNounPhrases(specificContent).slice(0, 2)]
+        .filter(term => validateKeyword(term, theme, coreObject, coreAction, specificContent, mood).valid)
     : []
   // 与已检索词做相似度过滤，保证「重新检索」得到的是不同关键词而非近义换皮
   const seenGrams = exclude.map(s => visualSignature(s))
@@ -343,11 +422,60 @@ export async function fetchWebSuggestionPool(
       if (item) { interleaved.push(item); remaining-- }
     }
   }
-  return Array.from(new Set([...head.filter(item => !seen.has(item)), ...interleaved]))
+  const baseResult = Array.from(new Set([...head.filter(item => !seen.has(item)), ...interleaved]))
+  // 联网词优先，再用同锚点派生词补足词池规模；派生词同样须通过严格准入总闸
+  const derived = deriveAnchoredKeywords(
+    theme, coreObject, coreAction, specificContent, mood,
+    [...exclude, ...baseResult]
+  )
+  return Array.from(new Set([...baseResult, ...derived]))
 }
 
-export const SUGGESTIONS_PER_ROUND = 40
-const SUGGESTION_ROUND_STEP = 20
+// 锚点派生词：以主题与具体内容中真实出现的具象名词为词根，组合自然可入画的部位/状态/动作搭配。
+// 所有派生词一律经过 validateKeyword 同一道准入总闸，不得引入主题未提及的物件（如木质门）
+const UNIVERSAL_SUFFIX = ['边', '角', '旁', '痕', '影', '光', '声', '纹']
+const ROOT_COMPOUND: Array<[RegExp, string[]]> = [
+  [/书|报|信|册|本|页/, ['页', '角', '脊', '封', '摊', '堆', '纸', '签', '香', '翻页', '合上']],
+  [/灯|烛|火/, ['罩', '座', '绳', '芯', '晕', '影', '光', '亮起', '暗下']],
+  [/表|钟|针/, ['壳', '盖', '链', '盘', '针', '带', '面', '声', '停摆', '走动']],
+  [/桌|椅|台|架|柜/, ['面', '腿', '边', '角', '沿', '影', '痕']],
+  [/列车|车|门|窗|街|巷/, ['门', '窗', '灯', '座', '线', '牌', '边', '影', '声']],
+  [/箱|包|盒|袋/, ['盖', '扣', '锁', '带', '把', '边', '角', '影']],
+  [/积水|水|雨|雪|波/, ['面', '边', '影', '纹', '光', '声', '洼', '滴落']],
+  [/花|树|叶|草|枝/, ['瓣', '叶', '枝', '影', '香', '色', '痕']],
+]
+
+export function deriveAnchoredKeywords(
+  theme: string,
+  coreObject: string,
+  coreAction: string,
+  specificContent = '',
+  mood = '',
+  exclude: string[] = []
+): string[] {
+  const roots = Array.from(new Set([
+    ...extractNounPhrases(`${theme} ${specificContent}`),
+    coreObject,
+  ])).filter(r => r.length >= 2 && r.length <= 6 && isConcreteNoun(r) && !unanchoredGenericProp(r, `${theme}${specificContent}`))
+  const out: string[] = []
+  const seen = new Set(exclude)
+  for (const root of roots.slice(0, 8)) {
+    const rule = ROOT_COMPOUND.find(([re]) => re.test(root))
+    const suffixes = Array.from(new Set([...(rule?.[1] || []), ...UNIVERSAL_SUFFIX]))
+    for (const suffix of suffixes) {
+      const term = `${root}${suffix}`
+      if (seen.has(term) || out.includes(term)) continue
+      if (!validateKeyword(term, theme, coreObject, coreAction, specificContent, mood).valid) continue
+      if (out.some(prev => visualSimilarity(term, prev) >= 0.84)) continue
+      out.push(term)
+      seen.add(term)
+    }
+  }
+  return out
+}
+
+export const SUGGESTIONS_PER_ROUND = 60
+const SUGGESTION_ROUND_STEP = 30
 
 export function totalSuggestionRounds(pool: string[]): number {
   if (!pool.length) return 1

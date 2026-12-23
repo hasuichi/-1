@@ -6,7 +6,7 @@ import { VISUAL_STYLES, resolveStyleProfile } from '../utils/styleProfiles'
 import { VIDEO_CATEGORIES, resolveVideoCategory } from '../utils/videoCategories'
 import { resolveRandomShotRange } from '../utils/storyboardEngine'
 import {
-  fetchWebSuggestionPool, getSuggestionRound, isValidKeyword, totalSuggestionRounds,
+  fetchWebSuggestionPool, getSuggestionRound, isValidKeyword, totalSuggestionRounds, validateKeyword,
 } from '../utils/suggestions'
 import { analyzeThemeDetailed } from '../utils/cinematography'
 import { DEFAULT_SCRIPT_MODEL, loadScriptModelConfig, saveScriptModelConfig } from '../utils/scriptModel'
@@ -221,6 +221,11 @@ export default function InputPage({ onSuccess }: Props) {
     const val = customSuggestion.trim()
     if (!isValidKeyword(val)) {
       showToast('请输入 2–16 字的关键词（可为物件、动作、情绪或氛围，勿含运镜、光线或检索噪声）')
+      return
+    }
+    const validity = validateKeyword(val, theme, themeCore.coreObject, themeCore.coreAction, specificContent, mood)
+    if (!validity.valid) {
+      showToast(`「${val}」与主题/具体内容关联不足（${validity.reason || '相关性不达标'}），请换成更贴合的关键词`)
       return
     }
     if (roundItems.includes(val)) {
@@ -591,7 +596,7 @@ export default function InputPage({ onSuccess }: Props) {
                     ? '正在联网检索与主题相关的关键词...'
                     : suggestionsError
                       ? '联网检索未成功，可直接自行添加关键词（无需联网）'
-                      : `联网检索 · 词池 ${suggestionPool.length} 个 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 多角度不同词性（物件/动作/情绪/场景/关系）· 重新检索可获取不同关键词 · 至少选 1 个，最多 ${maxSuggestionPicks} 个`}
+                      : `三源联网检索 · 词池 ${suggestionPool.length} 个 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 多角度不同词性（物件/动作/情绪/场景/关系）· 相关性有效性 ≥ 80% 准入 · 重新检索可获取不同关键词 · 至少选 1 个，最多 ${maxSuggestionPicks} 个`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">

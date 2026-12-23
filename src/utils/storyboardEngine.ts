@@ -180,25 +180,53 @@ function composeDialogue(
   usedLines: Set<string>,
   beat?: ScriptBeat
 ): string {
-  const action = beat ? spokenClause(beat.action, hasCharacter) : ''
   const effect = beat ? spokenClause(beat.effect, false) : ''
   let line = ''
   if (hasCharacter) {
-    // 人物台词只说本镜自己正在做的动作，不念景物、不背主题口号
-    if (action) line = `「${action}。」`
-    if (!line || usedLines.has(line)) {
-      const pool = [...category.dialogueLines[arc], ...Object.values(category.dialogueLines).flat()]
-        .filter(l => !usedLines.has(l))
-      line = pool.length ? pick(pool, seed, index * 7 + 3) : (action ? `「${action}。」` : '「……」')
+    // 人物台词写潜台词，不照念动作、不背主题口号；长短句交替，留出人物没说破的部分
+    const subtext: Record<Arc, string[]> = {
+      opening: [
+        '「一直都放在这儿？」',
+        '「我还以为早就不在了。」',
+        '「先别动它，让我看一眼。」',
+        `「${focus}还在原处。」`,
+      ],
+      development: [
+        '「你注意到没有，边角和从前不一样了。」',
+        '「再偏一点，就对上了。」',
+        '「好像还差一口气。」',
+        `「${focus}的位置，我记错了。」`,
+      ],
+      climax: [
+        '「原来在这里。」',
+        '「幸好当时没扔。」',
+        '「这一下，总算接上了。」',
+        '「……我没想过会是这个样子。」',
+      ],
+      ending: [
+        '「就这样吧。」',
+        '「留着它，也挺好。」',
+        '「明天再来看一眼。」',
+        `「${focus}就交给这里了。」`,
+      ],
     }
+    const pool = [...subtext[arc], ...Object.values(subtext).flat(), ...category.dialogueLines[arc]]
+      .filter(l => !usedLines.has(l) && !/关于|主题|故事|镜头|观众/.test(l))
+    line = pool.length ? pick(pool, seed + index, index * 7 + 3) : '「……」'
   } else {
     // 无人物旁白：一句克制、自然的观察，不照抄整段画面描述，也不提「人物/往里走」
-    const detail = effect || action
+    const detail = effect || beat?.action || ''
     const detailClean = detail.replace(/人物|她|他|脚步|双手|面部|指尖/g, '').trim()
     // 位置/间距类套话不适合直接念成旁白，改用自然观察句
-    const positional = /位于|停在|留在原处|位置|间距|相接|纵深处|一侧/.test(detailClean)
+    const positional = /位于|停在|留在原处|位置|间距|相接|纵深处|一侧|边角与接缝|表面可见|保持原位|提供支点|清晰可辨|层次/.test(detailClean)
     // 位置类细节不适合直接织进抒情句，改用不含具体位置的意象句
     const safeDetail = positional ? '' : detailClean
+    const themeLine = beat?.themeBeat && beat.themeBeat.length <= 30
+      ? `${beat.themeBeat.replace(/[；。]$/, '')}。`
+      : ''
+    const consequenceLine = beat?.consequence && beat.consequence.length <= 28
+      ? `${beat.consequence.replace(/[；。]$/, '')}。`
+      : ''
     const literaryArc: Record<Arc, string[]> = {
       opening: [
         `光先落在${focus}上，四周还留着未醒的安静。`,
@@ -219,12 +247,16 @@ function composeDialogue(
     }
     const candidates = positional
       ? [
+          themeLine,
+          consequenceLine,
           literaryArc[arc][(index + seed) % literaryArc[arc].length],
           NO_CHARACTER_NARRATION[arc][(index + seed) % NO_CHARACTER_NARRATION[arc].length],
         ]
       : [
+          themeLine,
           safeDetail ? `${safeDetail}，余下的安静留在光里。` : '',
           ...literaryArc[arc],
+          consequenceLine,
           safeDetail ? `${safeDetail}。` : '',
         ]
     const natural = candidates.find(s =>

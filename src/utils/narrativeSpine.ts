@@ -1,0 +1,331 @@
+import type { GenerateParams } from '../types'
+import { extractNounPhrases, isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
+import { deriveAnchoredKeywords, isElementRelevant, splitKeywords, type KeywordAngle, classifyKeywordAngle } from './suggestions'
+import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematography'
+import { visualSimilarity } from './visualSanity'
+
+export interface DramaticBeat {
+  focus: string
+  supporting: string
+  goal: string
+  obstacle: string
+  action: string
+  effect: string
+  cause: string
+  consequence: string
+  themeBeat: string
+  keywordUse: string
+}
+
+export interface DramaticSpine {
+  mode: string
+  premise: string
+  question: string
+  motif: string
+  objectChain: string[]
+  beats: DramaticBeat[]
+}
+
+type DramaticMode = 'memory' | 'farewell' | 'search' | 'repair' | 'encounter' | 'waiting' | 'time' | 'order'
+
+const MODE_SIGNAL: Array<[DramaticMode, RegExp]> = [
+  ['farewell', /告别|离开|离别|散场|最后|尽头|拆|迁|收起| Closing|别离|送走/],
+  ['memory', /记忆|回忆|旧|从前|过去|照片|信|日记|童年|怀念|留念|老|经年/],
+  ['search', /寻找|找|迷失|追问|线索|谜|追踪|寻回|查|探|答案|下落/],
+  ['repair', /修复|修补|重建|恢复|修好|缝合|挽|重生|翻新|整理|归位/],
+  ['encounter', /重逢|相遇|归来|回到|再会|碰面|重见|相逢/],
+  ['waiting', /等待|守候|等|未至|迟迟|约定|赴约|候/],
+  ['time', /时间|晨|黄昏|夜|季节|流年|钟|年轮|光阴|日出|日落|更迭/],
+]
+
+function detectMode(text: string): DramaticMode {
+  for (const [mode, re] of MODE_SIGNAL) if (re.test(text)) return mode
+  return 'order'
+}
+
+// 每种戏剧内核有独立的「矛盾前提 / 隐含问题 / 四幕推进」，避免所有主题套同一套位置模板
+const MODE_SCRIPT: Record<DramaticMode, {
+  premise: (a: string, s: string, c: string, k: string) => string
+  question: string
+  acts: Record<Arc, { trigger: string; shift: (focus: string, support: string) => string; cost: string }>
+}> = {
+  memory: {
+    premise: (a, s, c, k) => `${s}里的${a}仍保持着${k}留下的痕迹，${c}却让这份保存越来越难维持`,
+    question: '被留下的东西，究竟是在替谁保管时间',
+    acts: {
+      opening: { trigger: '一处本不该还在的旧痕被光带了出来', shift: (f, sup) => `${f}被挪到${sup}旁，原先压住的折痕露出一角`, cost: '旧痕一旦显露，就无法再当作没看见' },
+      development: { trigger: '顺着这处旧痕翻找，发现它并非独自存在', shift: (f, sup) => `${f}与${sup}并排展开，两处痕迹在边缘对上了`, cost: '越想拼齐，越发现缺的那一块已经不在' },
+      climax: { trigger: '最后一件能印证旧事的东西被拿了起来', shift: (f, sup) => `${f}停在${sup}上方，迟迟没有落下，旧痕在光里变浅`, cost: '保存还是放下，必须在这一下之间选定' },
+      ending: { trigger: '没有把旧痕抹去，只换了一种安放方式', shift: (f, sup) => `${f}被轻轻收在${sup}一侧，留出的空隙比先前更安静`, cost: '它不再属于当天，却仍在原处' },
+    },
+  },
+  farewell: {
+    premise: (a, s, c, k) => `${s}中的${a}即将随${k}离开，${c}让这场告别没有正式的路口`,
+    question: '离开之后，什么会替人留下来',
+    acts: {
+      opening: { trigger: '原本整齐的摆放被一处空位打破', shift: (f, sup) => `${f}被从${sup}旁挪开，空出的位置比物件更显眼`, cost: '空位一旦形成，视线总会回到它上面' },
+      development: { trigger: '一件留不住的东西被再次拿起', shift: (f, sup) => `${f}越过${sup}，朝出口的方向移了半寸又停住`, cost: '越接近离开，动作越慢' },
+      climax: { trigger: '最后需要交接的动作终于发生', shift: (f, sup) => `${f}被安放在${sup}上，手在离开前顿了一下`, cost: '交出去之后，再没有理由折返' },
+      ending: { trigger: '空间重新合拢，空位被光填平', shift: (f, sup) => `${sup}仍留在原处，${f}已不在它身旁，边缘的浅痕还在`, cost: '带走的是物件，留下的是位置的形状' },
+    },
+  },
+  search: {
+    premise: (a, s, c, k) => `${s}里的${a}少了一环，围绕${k}的${c}把线索指向了意料之外的方向`,
+    question: '真正要找的，是否一直是眼前这一件',
+    acts: {
+      opening: { trigger: '一处细微的不对劲让视线停了下来', shift: (f, sup) => `${f}被从${sup}下抽出，露出一截先前被遮住的边缘`, cost: '线索出现的同时，原先的判断开始松动' },
+      development: { trigger: '第二个细节推翻了第一个猜测', shift: (f, sup) => `${f}与${sup}叠在一起，原先以为的先后次序颠倒过来`, cost: '越往下查，已知越少' },
+      climax: { trigger: '被忽略的那一处终于被翻开', shift: (f, sup) => `${f}被移到${sup}正中，隐藏的痕迹完整地显出来`, cost: '答案并不壮观，却推翻了整段寻找' },
+      ending: { trigger: '寻找停下，物件回到它本来的位置', shift: (f, sup) => `${f}被放回${sup}旁，这一次连边缘的旧痕也一并被看清`, cost: '找到的不再是缺失，而是它一直在场' },
+    },
+  },
+  repair: {
+    premise: (a, s, c, k) => `${s}里的${a}带着未能复原的裂口，${k}让${c}成为一次笨拙却认真的修补`,
+    question: '修补之后，裂痕是消失还是被接纳',
+    acts: {
+      opening: { trigger: '裂口在一道斜落的光下显露出来', shift: (f, sup) => `${f}的断口挨着${sup}边缘，错开的一线清清楚楚`, cost: '不碰它，就无法确认还能不能复原' },
+      development: { trigger: '第一次尝试没有完全对上', shift: (f, sup) => `${f}被重新摆正，与${sup}贴得更近，边缘仍留一道细缝`, cost: '对得越齐，越显出曾经断过' },
+      climax: { trigger: '关键的那一处终于被接回原位', shift: (f, sup) => `${f}与${sup}贴合在一起，细缝没有消失，却不再错开`, cost: '修好并不等于回到从前' },
+      ending: { trigger: '修补完成，物件被重新启用', shift: (f, sup) => `${f}静静靠在${sup}旁，那道细缝在光里成了一条浅线`, cost: '裂痕成了它继续被使用的凭据' },
+    },
+  },
+  encounter: {
+    premise: (a, s, c, k) => `${s}里的${a}重新遇见${k}，${c}让这一场似曾相识带着说不出的生疏`,
+    question: '重逢时，变了的究竟是物件还是看它的那一刻',
+    acts: {
+      opening: { trigger: '熟悉的位置上出现了一处陌生细节', shift: (f, sup) => `${f}与${sup}遥遥相对，中间隔着一整段未曾填上的距离`, cost: '认得出形状，却认不出此刻' },
+      development: { trigger: '一个熟悉的动作触发了旧日的记忆', shift: (f, sup) => `${f}被轻轻转过来，与${sup}的朝向第一次对上`, cost: '越靠近，生疏越清楚' },
+      climax: { trigger: '两者终于被放进同一个画面', shift: (f, sup) => `${f}停在${sup}旁，边沿几乎相触，谁也没有再往前`, cost: '重逢不是回到过去，而是承认中间的时间' },
+      ending: { trigger: '距离被重新安放，不必再拉近', shift: (f, sup) => `${f}与${sup}各自留在原处，中间的光比先前柔和`, cost: '能同时看见彼此，已经足够' },
+    },
+  },
+  waiting: {
+    premise: (a, s, c, k) => `${s}里的${a}守着${k}迟迟未至的约定，${c}把等待一点点压进物件里`,
+    question: '等待本身，最终会不会变成要等的那件事',
+    acts: {
+      opening: { trigger: '一切按约定摆好，只多出一处没人坐的位置', shift: (f, sup) => `${f}被放在${sup}对面，朝向留给了尚未到来的一侧`, cost: '摆得越妥帖，空着的部分越分明' },
+      development: { trigger: '时间过去，细节开始偏离原样', shift: (f, sup) => `${f}的边缘被轻轻转正，${sup}旁的影子比先前拉长`, cost: '等待改变了物件，也改变了耐心' },
+      climax: { trigger: '该来的没有来，动作却仍完成了', shift: (f, sup) => `${f}被再挪近一点，停在${sup}触手可及的地方又收住`, cost: '守着的是约定，还是守着这个动作本身' },
+      ending: { trigger: '等待没有结果，却被安静地收束', shift: (f, sup) => `${f}留在${sup}旁，朝向不再对着空处`, cost: '它终于只属于此刻，不再属于那个约定' },
+    },
+  },
+  time: {
+    premise: (a, s, c, k) => `${s}里的${a}被${k}穿过，${c}让同一处空间在不同时刻显出两种模样`,
+    question: '当光移开，留下来的还是不是原来的那一处',
+    acts: {
+      opening: { trigger: '一天里最早的一道光落在熟悉的位置', shift: (f, sup) => `${f}在${sup}旁投下一道细长的影子，边线安静`, cost: '这一刻很快就会被下一刻覆掉' },
+      development: { trigger: '光的位置悄悄挪过，物件换了重心', shift: (f, sup) => `${f}的影子越过${sup}，先前被遮住的一面露出来`, cost: '同一种陈设，忽然显出陌生的一面' },
+      climax: { trigger: '明暗拉开到最远，细节反而最清楚', shift: (f, sup) => `${f}与${sup}之间被一道窄光分开，一明一暗各自完整`, cost: '最亮的时候，也最接近转暗' },
+      ending: { trigger: '光退下去，空间收回自己的轮廓', shift: (f, sup) => `${f}与${sup}又并进同一片柔暗里，细痕仍在原处`, cost: '时刻换了，物件替它记着' },
+    },
+  },
+  order: {
+    premise: (a, s, c, k) => `${s}里的${a}原本各安其位，围绕${k}的一处微小异常让${c}重新排出了次序`,
+    question: '一处不起眼的偏移，如何改动了整片安静',
+    acts: {
+      opening: { trigger: '整齐的陈设里出现了一处极轻的偏移', shift: (f, sup) => `${f}比${sup}略向前了一点，边缘错开一道细线`, cost: '这道细线让其余物件都显得不再安稳' },
+      development: { trigger: '为了抹平偏移，另一件东西被牵动', shift: (f, sup) => `${f}被推回与${sup}齐平，旁边却多出一道新痕`, cost: '修正一处，总会惊动另一处' },
+      climax: { trigger: '偏移的源头终于被碰到', shift: (f, sup) => `${f}被抬离${sup}半寸，压在下面的旧痕完整显露`, cost: '要恢复原状，就得承认它从来不曾齐平' },
+      ending: { trigger: '物件被重新安放，秩序换了定义', shift: (f, sup) => `${f}斜靠在${sup}旁，那道细线留着，整片空间反而松了下来`, cost: '新的次序容得下那一点偏差' },
+    },
+  },
+}
+
+const OBJECT_VERBS: Record<'movable' | 'fixed' | 'liquid', string[]> = {
+  movable: ['轻轻挪开', '翻到光下', '沿着边缘转正', '收进近旁', '抬离原位', '贴近另一件', '放回原处', '按住一角'],
+  fixed: ['衬出旁边的轮廓', '接住投来的细影', '在边缘留下一线反光', '把远近两层分开', '稳稳立在原处', '映出邻近的形状'],
+  liquid: ['泛起一圈细纹', '把倒影轻轻揉开', '映出一道晃动的边线', '沿边缘慢慢铺平', '收住一瞬的光'],
+}
+
+function objectKind(focus: string): 'movable' | 'fixed' | 'liquid' {
+  if (isLiquidOrSoftSurface(focus)) return 'liquid'
+  if (isFixedObject(focus)) return 'fixed'
+  return 'movable'
+}
+
+function pickUnused<T>(list: T[], used: Set<string>, key: (item: T) => string, seed: number): T {
+  const fresh = list.filter(item => !used.has(key(item)))
+  const pool = fresh.length ? fresh : list
+  const chosen = pool[Math.abs(seed) % pool.length]
+  used.add(key(chosen))
+  return chosen
+}
+
+function polishSentence(text: string): string {
+  return text
+    .replace(/，。/g, '。')
+    .replace(/；；+/g, '；')
+    .replace(/，；/g, '；')
+    .replace(/位置明确|间距清楚|清晰可辨|画面中可数出|围绕位置变化的动作在[^；。]*继续/g, '')
+    .replace(/，([，、])/g, '，$1')
+    .trim()
+}
+
+// 单关键词也能长出完整物件谱系：由主题锚点、具体内容与关键词关联物件共同组成，按叙事作用分配
+function buildObjectChain(
+  params: GenerateParams,
+  analysis: ThemeAnalysis, selected: string[], hasCharacter: boolean, count: number
+): string[] {
+  const { objects: objectKeywords } = splitKeywords(selected)
+  // 主题/具体内容可能是一整句（如「修复一只旧怀表」），必须先拆成可入画的具象名词
+  const raw = [
+    ...objectKeywords,
+    ...analysis.specificItems,
+    ...extractNounPhrases(`${analysis.coreObject} ${analysis.specificContent} ${analysis.setting} ${analysis.detail}`),
+    ...analysis.props,
+    // 主题锚点派生词：让物件稀少的主题也能拥有完整的叙事物件谱系，绝不引入未锚定物件
+    ...deriveAnchoredKeywords(
+      params.theme, analysis.coreObject, analysis.coreAction, analysis.specificContent, params.mood
+    ),
+  ]
+  const BAD_CHAIN = /^(?:修复|一次|一只|一个|绕|在|从|把|被|的|另|这|那|沿着|围绕)|(?:修复|一次|一只|一个)/
+  const candidates = Array.from(new Set(raw.flatMap(item =>
+    item.length <= 6 ? [item] : extractNounPhrases(item)
+  ))).filter(item =>
+    item.length >= 2 && item.length <= 6 && isConcreteNoun(item) &&
+    !BAD_CHAIN.test(item) &&
+    isElementRelevant(item, analysis, hasCharacter) &&
+    (hasCharacter || !PERSON_TRACE_PATTERN.test(item))
+  )
+  // 关键词只有一个时，从主题与具体内容中补足承担「触发/阻碍/转机/呼应」角色的物件
+  const chain: string[] = []
+  const push = (item: string) => {
+    if (item && item.length <= 6 && !BAD_CHAIN.test(item) && !chain.includes(item)) chain.push(item)
+  }
+  objectKeywords.forEach(push)
+  analysis.specificItems.forEach(push)
+  candidates.forEach(push)
+  // 非物件关键词（动作/情绪/关系）不进物件链，避免把「安静」当物件摆放
+  if (!chain.length && isConcreteNoun(analysis.coreObject)) push(analysis.coreObject.slice(0, 8))
+  return chain.slice(0, Math.max(5, Math.min(count + 3, 14)))
+}
+
+// 根据戏剧内核、因果链、物件谱系与关键词角度，生成有逻辑、有内涵、无机械重复的逐镜剧本骨架
+export function buildDramaticSpine(
+  params: GenerateParams,
+  analysis: ThemeAnalysis,
+  count: number,
+  arcs: Arc[],
+  selected: string[]
+): DramaticSpine {
+  const hasCharacter = params.hasCharacter !== false
+  const seedText = `${params.theme}|${params.specificContent || ''}|${selected.join('|')}|${params.generationSeed || 0}`
+  let seed = 0
+  for (let i = 0; i < seedText.length; i++) seed = (Math.imul(seed, 31) + seedText.charCodeAt(i)) >>> 0
+  const context = `${params.theme} ${params.specificContent || ''} ${params.mood || ''} ${analysis.coreAction}`
+  const mode = detectMode(context)
+  const script = MODE_SCRIPT[mode]
+  const objectChain = buildObjectChain(params, analysis, selected, hasCharacter, count)
+  const motif = objectChain[0] || analysis.coreObject || params.theme.slice(0, 6)
+  const anchorKeyword = selected[0] || motif
+  const premise = script.premise(analysis.coreObject, analysis.setting, analysis.coreAction, anchorKeyword)
+  const usedVerbs = new Set<string>()
+  const usedActions = new Set<string>()
+  const beats: DramaticBeat[] = []
+  let prevResult = ''
+
+  for (let i = 0; i < count; i++) {
+    const arc = arcs[i] || 'development'
+    const act = script.acts[arc]
+    // 物件谱系轮转：相邻镜头不复用同一 focus，结尾回到母题物件时若与上一镜撞车则换一件
+    let focus = i === count - 1 && count >= 3
+      ? motif
+      : objectChain[i % objectChain.length]
+    if (i > 0 && focus === beats[i - 1].focus) {
+      focus = objectChain.find(item => item !== beats[i - 1].focus) || focus
+    }
+    const supporting = objectChain[(i + 1 + Math.floor(i / objectChain.length)) % objectChain.length] || motif
+    const safeSupport = supporting === focus
+      ? (objectChain.find(item => item !== focus) || focus)
+      : supporting
+    const verb = pickUnused(OBJECT_VERBS[objectKind(focus)], usedVerbs, v => v, seed + i * 7)
+    const shift = act.shift(focus, safeSupport)
+    // 动作句写「被做了什么 + 触发事件」，效果句写「可见变化 + 代价」，两者不互相复述
+    const actionBase = hasCharacter
+      ? `${focus}被${verb}，${act.trigger}`
+      : `${focus}${verb}，${act.trigger}`
+    const action = polishSentence(
+      usedActions.size && Array.from(usedActions).some(prev => visualSimilarity(prev, actionBase) >= 0.55)
+        ? `${act.trigger}，${focus}${verb}，与${safeSupport}的关系随之松动`
+        : actionBase
+    )
+    usedActions.add(action)
+
+    // 因果硬链：本镜起因逐字承接上一镜结果，杜绝「无故切换场景/情绪」
+    const cause = prevResult
+      ? `承接上一刻：${prevResult}，于是${act.trigger}，${focus}成为这一刻的落点`
+      : `起始状态：${act.trigger}，${focus}进入画面`
+    const effect = polishSentence(`${shift}；${act.cost}`)
+    const consequence = polishSentence(`${shift}，${act.cost}`)
+    const themeBeat = polishSentence(
+      i === count - 1
+        ? `这一次，${motif}与开篇时处在同一处，却不再意味着同一件事`
+        : `${focus}上留下的细小变化，替${analysis.coreAction}记下了这一刻的分量`
+    )
+
+    // 关键词按角度以正确形式进入该镜：物件作动作承受者，动作作真实行为，情绪/关系作可见间距
+    const cue = selected.length
+      ? keywordUsage(selected[i % selected.length], focus, safeSupport, analysis, hasCharacter, i, verb)
+      : ''
+
+    beats.push({ focus, supporting: safeSupport, goal: act.trigger, obstacle: act.cost, action, effect, cause, consequence, themeBeat, keywordUse: cue })
+    prevResult = consequence
+  }
+
+  return {
+    mode,
+    premise,
+    question: script.question,
+    motif,
+    objectChain,
+    beats,
+  }
+}
+
+// 关键词使用规范化：以正确词性与叙事功能落位，绝不把动作/情绪词硬写成物件
+export function keywordUsage(
+  term: string,
+  focus: string,
+  supporting: string,
+  analysis: ThemeAnalysis,
+  hasCharacter: boolean,
+  index: number,
+  verb: string
+): string {
+  const angle: KeywordAngle = classifyKeywordAngle(term)
+  const salt = index % 3
+  if (angle === 'object') {
+    const other = term === focus || focus.includes(term) || term.includes(focus) ? supporting : focus
+    return [
+      `${term}被轻轻移到${other}能映到的位置`,
+      `${term}与${other}并排停在${supporting}一侧，边线彼此照应`,
+      `${term}上留着一处浅痕，正好与${other}的朝向相对`,
+    ][salt]
+  }
+  if (angle === 'action') {
+    return hasCharacter
+      ? [`${term}的时候，${focus}被${verb}，动作停在半途`,
+         `${term}之后，${focus}与${supporting}之间换了位置`,
+         `${term}刚过，${focus}旁多了一道尚浅的痕迹`][salt]
+      : [`${term}留下的细痕沿着${focus}延开`,
+         `${term}之后，${focus}的朝向与${supporting}错开一线`,
+         `${term}经过处，${focus}旁的气息轻轻一沉`][salt]
+  }
+  if (angle === 'mood') {
+    const quiet = /安静|静谧|平静|沉静|克制|从容|柔和|温柔|舒缓|怀旧/.test(term)
+    const lonely = /孤独|空旷|荒凉|孤寂|冷清|清冷/.test(term)
+    const tense = /紧张|压抑|不安|紧绷|沉重|忧郁|阴郁/.test(term)
+    if (quiet) return `${focus}与${supporting}隔着一段舒缓距离，表面只留一处浅淡反光`
+    if (lonely) return `${focus}单独留在画面一侧，远端只剩${supporting}模糊的轮廓`
+    if (tense) return `${focus}与${supporting}几乎贴在一起，边沿收紧，光只落在窄窄一线`
+    return `${focus}置于开阔处，与${supporting}之间留出匀称的空隙`
+  }
+  if (angle === 'scene') {
+    return `${term}的边界把${focus}与${analysis.coreObject}分成前后两层，彼此仍有照应`
+  }
+  return [
+    `${term}前后，${focus}与${analysis.coreObject}的相对位置多了一层对照`,
+    `${term}之后，${focus}与${supporting}之间保持一段可见的距离变化`,
+    `围绕${term}，${focus}与${analysis.coreObject}在${analysis.setting}里重新相互呼应`,
+  ][salt]
+}

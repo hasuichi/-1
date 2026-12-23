@@ -23,6 +23,7 @@ import {
   type ScriptRuleAudit,
 } from './scriptRules'
 import { sanitizeVisualDescription, visualSimilarity } from './visualSanity'
+import { buildDramaticSpine, keywordUsage } from './narrativeSpine'
 import type { ResearchBundle } from './scriptResearch'
 import type { VideoCategoryProfile } from './videoCategories'
 import {
@@ -49,6 +50,7 @@ export interface ScriptBeat {
   consequence: string
   themeBeat: string
   keywordCue?: string
+  spineDriven?: boolean
   variant: number
 }
 
@@ -368,11 +370,11 @@ const GOAL_BY_STAGE: Record<Stage, string> = {
 }
 
 const RESULT_BY_STAGE: Record<Stage, string> = {
-  establish: '{focus}的位置被确认，为后续{action}提供支点',
-  approach: '{focus}与{core}的间距缩小，下一镜可继续靠近',
-  engage: '{focus}与{support}的位置改变，为正面交汇备好条件',
-  confront: '{focus}与{core}完成交汇，冲突转向收束',
-  settle: '{core}与{focus}归于平稳，{action}留下可见结果',
+  establish: '{focus}停在{setting}里，边缘沾着一点刚落下的光',
+  approach: '{focus}与{core}之间近了一寸，余下的空隙更显分明',
+  engage: '{focus}与{support}挨得更近，一处浅痕悄悄露出',
+  confront: '{focus}与{core}终于处在同一片光里，再没有退让的余地',
+  settle: '{focus}与{core}各自安稳，{action}留下的细痕还在原处',
 }
 
 // 四幕剧情骨架：明确每幕要发生的事件，保证剧本有起承转合与因果递进
@@ -689,7 +691,10 @@ export function buildScriptPlan(
   const sequence = buildFocusSequence(safeItems, analysis.coreObject, count, seed)
   const timeList = durations && durations.length === count ? durations : Array.from({ length: count }, () => 4)
 
-  const logline = `围绕「${params.theme}」，${analysis.coreObject}在${analysis.setting}中${analysis.coreAction}` +
+  // 戏剧骨架：以主题矛盾驱动「目标 → 阻力 → 动作 → 结果 → 新变化」，单关键词也能形成完整因果链
+  const spine = buildDramaticSpine(params, analysis, count, arcs, selected)
+
+  const logline = `围绕「${params.theme}」，核心矛盾：${spine.premise}；隐含命题：${spine.question}；${analysis.coreObject}在${analysis.setting}中${analysis.coreAction}` +
     (analysis.specificContent ? `；具体内容要求：${analysis.specificContent}` : '') +
     (narrativeKeywords.length ? `；叙事关键词（融入动作、情绪与画面基调，不作物件名）：${narrativeKeywords.join('、')}` : '') +
     `；叙事结构遵循「${category.label}」：${category.structureHint}`
@@ -701,11 +706,26 @@ export function buildScriptPlan(
     return { arc, summary }
   })
 
-  const beats: ScriptBeat[] = arcs.map((arc, i) =>
-    polishLocalBeat(
+  const beats: ScriptBeat[] = arcs.map((arc, i) => {
+    const base = polishLocalBeat(
       generateBeat(params, analysis, i, count, arc, timeList[i], sequence.focus[i], sequence.supporting[i], undefined, seed)
     )
-  )
+    const dramatic = spine.beats[i]
+    if (!dramatic) return base
+    return polishLocalBeat({
+      ...base,
+      focus: dramatic.focus,
+      supporting: dramatic.supporting,
+      action: dramatic.action,
+      effect: dramatic.effect,
+      cause: dramatic.cause,
+      goal: dramatic.goal,
+      consequence: dramatic.consequence,
+      themeBeat: dramatic.themeBeat,
+      keywordCue: dramatic.keywordUse || undefined,
+      spineDriven: true,
+    })
+  })
 
   const throughline = `起：${acts[0].summary}；承：${acts[1].summary}；转：${acts[2].summary}；合：${acts[3].summary}`
   const validated = validateScriptPlan({ logline, throughline, source: 'local', acts, beats }, analysis, selected, params)
@@ -787,42 +807,8 @@ function keywordCueClause(
   hasCharacter: boolean
 ): string {
   if (SCRIPT_FORBIDDEN.test(term)) return ''
-  const core = analysis.coreObject
-  const focus = beat.focus
-  const salt = beat.index % 3
-  const concise = beat.duration <= 3
-  if (angle === 'action') {
-    if (concise) return `${term}的痕迹落在${focus}旁`
-    const along = analysis.coreAction && analysis.coreAction !== term ? `顺着${analysis.coreAction}` : '继续'
-    return hasCharacter
-      ? [`${term}时，${focus}被轻轻挪动，离${core}近了一点`,
-         `${term}之后，${focus}${along}向${core}靠过去`,
-         `${term}经过${focus}旁，旁边的物件也跟着换了位置`][salt]
-      : [`${term}过后，${focus}与${core}之间多了一处浅浅的印记`,
-         `${focus}${along}移了一段，停在${core}近旁`,
-         `${term}沿着${focus}向${core}延伸，留下一道细微变化`][salt]
-  }
-  if (angle === 'mood') {
-    const quiet = /安静|静谧|平静|沉静|克制|从容|柔和|温柔|舒缓|怀旧/.test(term)
-    const lonely = /孤独|空旷|荒凉|孤寂|冷清|清冷/.test(term)
-    const tense = /紧张|压抑|不安|紧绷|沉重|忧郁|阴郁/.test(term)
-    if (quiet) return `周围物件与${core}隔开一段距离，静静停在原处，表面只留一处浅淡反光`
-    if (lonely) return `${core}单独留在画面一侧，四周空着，远端只剩模糊的轮廓`
-    if (tense) return `周围物件紧密靠拢在${core}近旁，边沿几乎相接，光影收得更紧`
-    return `${core}置于开阔处，周围物件间距均匀舒展，表面泛着柔和的光`
-  }
-  if (angle === 'scene' || angle === 'object') {
-    if (concise) return `${term}静置于${focus}近旁`
-    return [`${term}作为${analysis.setting}的可见边界位于${focus}近旁`,
-            `${focus}与${core}在${term}所界定的空间范围内保持位置连贯`,
-            `${term}与${analysis.setting}相接，成为${focus}的明确参照`][salt]
-  }
-  if (concise) return `${focus}与${core}的间距随${term}发生变化`
-  return [
-    `${term}前后，${focus}与${core}的相对位置形成新的对照`,
-    `${term}之后，${focus}与${core}之间保持清晰的距离变化`,
-    `围绕${term}，${focus}与${core}的呼应关系在${analysis.setting}中落定`,
-  ][salt]
+  void angle
+  return keywordUsage(term, beat.focus, beat.supporting, analysis, hasCharacter, beat.index, '轻轻挪动')
 }
 
 // 全部已选关键词按角度逐镜落位：先保证每个关键词至少有一镜承接，再按镜数轮转补充，
@@ -1047,11 +1033,37 @@ function refineVisualText(text: string, setting: string): string {
   })
   return kept.join('；')
     .replace(/此处之内|在此处的/g, '此处')
+    .replace(/画面收束于([^；，。]+)/g, '$1')
+    .replace(/表面纹理、边缘与形状清晰呈现/g, '边缘的细纹在光里慢慢显出来')
+    .replace(/围绕位置变化的动作在[^；。]*继续/g, '旁边的一点微小变动仍在延续')
+    .replace(/保持原位，边缘与相邻物件的间距清晰可辨/g, '静静停在原处，与相邻物件隔着一线距离')
+    .replace(/前后位置关系分明|空间层次分明/g, '一前一后各自安稳')
+    .replace(/位于前景/g, '靠近眼前')
     .replace(/；；+/g, '；')
     .replace(/此处此处/g, '此处')
     .replace(/，；|；，/g, '；')
     .replace(/^；|；$/g, '')
     .trim()
+}
+
+// 以物载情的收束句：按叙事弧线轮换，用可见细节替代表情与情绪判断
+const LITERARY_ECHO: Record<Arc, string[]> = {
+  opening: [
+    '四周还留着未散尽的安静，像事情才刚起头',
+    '一线细光停在边缘，把整处空间轻轻托住',
+  ],
+  development: [
+    '这一下改动很轻，旁边的物件却都跟着换了分量',
+    '细痕慢慢延开，先前安稳的次序悄悄松了一寸',
+  ],
+  climax: [
+    '光在这一处停了片刻，连最浅的痕都显得郑重',
+    '两件东西几乎相触，中间那点空隙比先前更沉',
+  ],
+  ending: [
+    '一切慢慢落回原处，只剩那道浅痕替这一刻作证',
+    '四周重新安静下来，物件各自守着被改动过的形状',
+  ],
 }
 
 // 材质级艺术细节：每类材质提供多套有画面感的可见细节，按镜序轮换，避免机械重复
@@ -1141,6 +1153,11 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
   const lead = [parts[0], parts[1]].filter(Boolean).join('，')
   const rest = parts.slice(2).join('；')
   let description = refineVisualText([lead, rest].filter(Boolean).join('；'), beat.scene)
+  if ((beat.duration || 4) >= 4 && description.length < budget + 24) {
+    const echoes = LITERARY_ECHO[beat.arc]
+    const echo = echoes[(beat.index + (beat.variant || 0)) % echoes.length]
+    if (echo && !description.includes(echo.slice(0, 6))) description = `${description}；${echo}`
+  }
   if (hasCharacter) {
     const subject = beat.subject
     if (!description.includes(subject)) {
@@ -1328,9 +1345,27 @@ function polishScriptPlan(
 ): ScriptPlan {
   const hasCharacter = params.hasCharacter ?? true
   let beats = plan.beats.map(b => ({ ...b }))
+  const spineVariant = (beat: ScriptBeat, i: number, attempt: number): ScriptBeat => {
+    const altParams = { ...params, generationSeed: (params.generationSeed || 0) + attempt * 97 }
+    const altSpine = buildDramaticSpine(
+      altParams, analysis, plan.beats.length, plan.beats.map(b => b.arc), selected
+    )
+    const alt = altSpine.beats[i]
+    if (!alt) return beat
+    return {
+      ...beat,
+      focus: alt.focus, supporting: alt.supporting, action: alt.action, effect: alt.effect,
+      cause: alt.cause, goal: alt.goal, consequence: alt.consequence, themeBeat: alt.themeBeat,
+      keywordCue: alt.keywordUse || beat.keywordCue, spineDriven: true, variant: beat.variant + attempt,
+    }
+  }
 
   // 撰写阶段一次性结构归一：主题紧扣、全局去重、因果串行、时长匹配与无人物净化
   beats = beats.map((beat, i) => {
+    if (beat.spineDriven && !SCRIPT_FORBIDDEN.test(`${beat.action}${beat.effect}${beat.themeBeat}`) &&
+        (hasCharacter || !PERSON_TRACE_PATTERN.test(`${beat.action}${beat.effect}${beat.themeBeat}`))) {
+      return beat
+    }
     if (SCRIPT_FORBIDDEN.test(`${beat.action}${beat.effect}${beat.themeBeat}`) ||
         (!hasCharacter && PERSON_TRACE_PATTERN.test(`${beat.action}${beat.effect}${beat.themeBeat}`)) ||
         !themeRelated(`${beat.action}${beat.effect}${beat.themeBeat}`, analysis)) {
@@ -1354,24 +1389,29 @@ function polishScriptPlan(
     if (repetitionScore(beat) >= 0.58) {
       let best = { beat, score: repetitionScore(beat) }
       for (let attempt = 1; attempt <= 3; attempt++) {
-        const alt = regenerateBeat(beat, analysis, params, prev, attempt * 2 + 1)
+        const alt = beat.spineDriven
+          ? spineVariant(beat, i, attempt)
+          : regenerateBeat(beat, analysis, params, prev, attempt * 2 + 1)
         const score = repetitionScore(alt)
         if (score < best.score) best = { beat: alt, score }
         if (score < 0.5) break
       }
       next = best.beat
     }
-    next = {
-      ...next,
-      cause: !prev
-        ? `开篇在${analysis.setting}中确立${next.focus}与${analysis.coreObject}的位置`
-        : `承接上镜${prev.focus}的结果：${prev.consequence}`,
-      goal: fillBeatText(GOAL_BY_STAGE[next.stage], analysis, next.focus, next.supporting, next.subject),
-      consequence: fillBeatText(RESULT_BY_STAGE[next.stage], analysis, next.focus, next.supporting, next.subject),
+    if (!next.spineDriven) {
+      next = {
+        ...next,
+        cause: !prev
+          ? `开篇在${analysis.setting}中确立${next.focus}与${analysis.coreObject}的位置`
+          : `承接上镜${prev.focus}的结果：${prev.consequence}`,
+        goal: fillBeatText(GOAL_BY_STAGE[next.stage], analysis, next.focus, next.supporting, next.subject),
+        consequence: fillBeatText(RESULT_BY_STAGE[next.stage], analysis, next.focus, next.supporting, next.subject),
+      }
     }
     chained.push(next)
   })
   beats = chained.map((beat, i) => {
+    if (beat.spineDriven) return beat
     const limit = beat.duration <= 3 ? 46 : 84
     if (!hasCharacter || beat.action.length > limit || beat.action.length < 14 || beat.effect.length < 10) {
       return regenerateBeat(beat, analysis, params, i > 0 ? chained[i - 1] : undefined, beat.variant + 1)
