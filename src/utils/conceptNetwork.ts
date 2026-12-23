@@ -6,7 +6,15 @@ export const CONCEPT_DIMENSIONS = [
   '拆解后的内涵', '由什么组成', '有什么经历', '文化内涵',
   '代表什么', '与什么绑定', '可以由什么引申', '可以引申出什么',
 ] as const
-export type ConceptDimension = typeof CONCEPT_DIMENSIONS[number]
+// 细化维度：用于地域文化、历史沿革、人物作品、技艺机理与议题型联想，全部归入概念网络判定
+export const CONCEPT_DIMENSIONS_EXT = [
+  '上位文化归属', '历史沿革', '地理与地标', '机构与场所', '方言与风土', '饮食与物产',
+  '人物与作家', '经典文学与作品', '戏曲与艺术', '当代节目与衍生作品', '城市职能与象征',
+  '城市发展与变迁', '市井性格', '技艺与技法', '制作与部件', '发声与机理', '学习门槛与适合人群',
+  '感官意象与典故', '上位艺术类别', '身心价值与审美', '传承与现代境遇', '同类技艺与近邻', '议题与提问',
+] as const
+export const ALL_CONCEPT_DIMENSIONS: readonly string[] = [...CONCEPT_DIMENSIONS, ...CONCEPT_DIMENSIONS_EXT]
+export type ConceptDimension = typeof ALL_CONCEPT_DIMENSIONS[number]
 
 export interface ConceptTerm {
   term: string
@@ -83,14 +91,57 @@ const LOCAL_GRAPH: Array<{ match: RegExp; map: Partial<Record<ConceptDimension, 
       '代表什么': ['时间流逝', '安静', '过渡'],
     },
   },
+  {
+    match: /北京|故宫|胡同|天安门|地坛|老舍|王府井/,
+    map: {
+      '上位文化归属': ['北京文化', '中国文化', '首都', '中华文化'],
+      '历史沿革': ['北京历史', '三朝古都', '开国大典', '老北京', '北京的发展', '北京的变化'],
+      '地理与地标': ['北京地理', '北京胡同', '大兴机场', '天安门', '故宫', '王府井', '圆明园', '北海公园', '天坛', '地坛', '故宫博物院'],
+      '机构与场所': ['故宫博物院', '北京的博物馆', '政治中心', '文化中心'],
+      '方言与风土': ['北京话', '北京风土人情', '地道', '老北京', '北京人的个性'],
+      '饮食与物产': ['北京豆汁'],
+      '人物与作家': ['北京人', '老舍'],
+      '经典文学与作品': ['北京经典文学', '《我与地坛》', '老舍'],
+      '戏曲与艺术': ['京剧'],
+      '当代节目与衍生作品': ['节目《故宫来了》', '《故宫来了》'],
+      '城市职能与象征': ['首都', '政治中心', '文化中心', '天安门'],
+      '城市发展与变迁': ['北京的发展', '北京的变化', '大兴机场'],
+      '市井性格': ['北京人的个性', '地道', '北京话', '北京风土人情'],
+      '文化内涵': ['北京文化', '中国文化', '人文', '北京历史', '北京风土人情'],
+      '同类': ['中国文化', '古都', '老北京'],
+      '在哪里': ['北京', '北京胡同', '王府井', '故宫', '天坛', '地坛'],
+    },
+  },
+  {
+    match: /古琴|抚琴|琴音|古筝|高山流水|民乐|五声音阶/,
+    map: {
+      '同类技艺与近邻': ['弹古筝', '古筝', '抚琴', '中国古典音乐'],
+      '技艺与技法': ['弹古琴', '抚琴', '古琴技法', '弹古琴的难度', '手指灵活', '怎么学弹古琴'],
+      '制作与部件': ['古琴制作', '琴弦', '琴身', '琴徽'],
+      '发声与机理': ['古琴发声原理', '琴弦', '琴音', '余音绕梁'],
+      '感官意象与典故': ['古琴的琴音像什么', '琴音', '余音绕梁', '高山流水'],
+      '上位艺术类别': ['古琴曲', '中国古典音乐', '民乐', '乐器', '音乐', '五声音阶'],
+      '身心价值与审美': ['陶冶情操', '高雅', '优雅', '典雅', '手指灵活', '古琴的好处', '为什么要弹古琴'],
+      '历史沿革': ['古琴的来历', '古琴的发展', '古琴如何传承', '古琴在现代的境遇'],
+      '学习门槛与适合人群': ['什么人适合弹古琴', '弹古琴的难度', '怎么学弹古琴', '谁弹古琴'],
+      '议题与提问': ['什么人适合弹古琴', '为什么要弹古琴', '什么时候可以弹古琴', '谁弹古琴', '怎么学弹古琴', '古琴的琴音像什么', '古琴如何传承', '古琴的好处'],
+      '当代节目与衍生作品': ['《琴师》', '琴师'],
+      '有什么经历': ['抚琴', '弹古琴', '学琴', '听琴'],
+      '由什么组成': ['琴弦', '琴身', '琴徽', '琴音'],
+      '代表什么': ['高雅', '典雅', '中国古典音乐', '高山流水'],
+      '文化内涵': ['中国古典音乐', '高山流水', '陶冶情操', '古琴如何传承'],
+    },
+  },
 ]
 
 function isCleanConceptTerm(raw: string): boolean {
-  const s = raw.replace(/[（(].*?[)）]/g, '')
-    .replace(/[【】\[\]《》「」:：,，、。!！?？"'’“”\d]/g, '')
+  // 保留书名号内的作品名与问句语义，只剥除无关标点
+  const s = raw.replace(/[【】\[\]"'’“”]/g, '')
+    .replace(/[，,、。；;：:]/g, '')
     .replace(/\s+/g, '').trim()
-  if (s.length < 2 || s.length > 16) return false
-  if (/免费|在线|下载|资源|百度|贴吧|知乎|官网|招聘|价格|多少钱|图片|视频|电影|电视剧|小说|游戏|百科|词条|攻略|排行榜|最新|推荐|字幕|影评|海报|剧照|拍摄|取景|运镜|镜头|机位|光线|色调|转场|特效|http|www|\.com|\.cn/.test(s)) return false
+  if (s.length < 2 || s.length > 22) return false
+  // 仅拦截真正的检索垃圾，不拦截人名、作品名、节目名或议题型短语
+  if (/免费|在线观看|在线播放|完整版|下载|网盘|资源|百度|贴吧|知乎|官网|招聘|价格|多少钱|字幕|影评|剧照|拍摄|取景|运镜|机位|布光|色调|转场|特效|http|www|\.com|\.cn|全集|磁力|迅雷/.test(s)) return false
   if (/^(的|了|在|和|与|或|把|被|让|从|向|往)|(的|了|着|过|在|和|与|或|把|被|让)$/.test(s)) return false
   return /[\u4e00-\u9fa5A-Za-z]/.test(s)
 }
@@ -125,19 +176,21 @@ export function buildLocalConceptNetwork(
   return { core, terms, source: 'local' }
 }
 
-const CONCEPT_SYSTEM_PROMPT = `你是资深概念语义分析师与分镜编剧顾问。
-你的任务不是做字面拆词，而是围绕给定主题建立「概念语义网络」，找出所有与它在语义、类属、组成、场景、文化、引申上强相关的关键词。
+const CONCEPT_SYSTEM_PROMPT = `你是资深概念语义分析师、文化研究者与分镜编剧顾问。
+你的任务不是做字面拆词，而是围绕给定主题建立「概念语义网络」，找出所有与它在语义、类属、组成、场景、文化、历史、人物作品、技艺机理、审美价值与引申上强相关的关键词。
 
-必须严格覆盖以下 14 个维度，每个维度给 3–8 个词：
-${CONCEPT_DIMENSIONS.join('、')}
+必须严格覆盖以下全部维度（基础 14 维 + 细化 23 维），每个维度给 2–6 个词：
+${ALL_CONCEPT_DIMENSIONS.join('、')}
 
 硬性要求：
 1. 相关性看语义关系，不看字面重合。例如「汉堡」的强相关词包括：汉堡胚、番茄片、酸黄瓜、麦当劳、肯德基、快餐、炸鸡、薯条、可乐、美味、吃汉堡、汉堡的来历、汉堡的种类、鸡肉汉堡、牛肉汉堡、汉堡的形状、汉堡的味道、汉堡的样子、汉堡店、披萨、肉夹馍、美国、冰淇淋。
-2. 词可以是具象物件、动作、情绪、场景、关系，也可以是「XX的来历/种类/形状/味道/样子」这类概念短语，或地域、品牌、时代、文化词；不要拘泥于名词。
-3. 每个词必须给出所属维度与一句简短理由（10–24 字），说明它与主题的具体语义联系。
-4. 排除检索噪声：免费、在线、下载、资源、贴吧、图片、视频、电影、攻略、百科、运镜、光线、色调、镜头等；排除明显脱离主题或凭空出现的突发道具。
-5. 总计输出 60–120 个互不重复的词，尽量包含与主题字面完全不重叠但概念强相关的词。
-6. 严格只输出一个 JSON 对象，不要任何解释或 markdown 之外的文字：
+2. 地域文化类示例：「北京」强相关词包括北京文化、中国文化、北京历史、人文、北京人、北京地理、北京豆汁、北京胡同、大兴机场、天安门、故宫、北京话、首都、老北京、地道、王府井、政治中心、文化中心、开国大典、三朝古都、圆明园、北京的博物馆、北京的发展、北京的变化、北京风土人情、北海公园、天坛、地坛、在北京创作的《我与地坛》、老舍、北京经典文学、京剧、故宫博物院、节目《故宫来了》、北京人的个性。
+3. 技艺文化类示例：「弹古琴」强相关词包括弹古筝、古琴技法、古琴制作、古琴发声原理、古琴的琴音像什么、高山流水、古琴曲、五声音阶、中国古典音乐、民乐、乐器、音乐、陶冶情操、高雅、优雅、典雅、手指灵活、什么人适合弹古琴、弹古琴的难度、古琴的来历、古琴的发展、古琴如何传承、为什么要弹古琴、什么时候可以弹古琴、谁弹古琴、怎么学弹古琴、琴弦、关于古琴的衍生作品如《琴师》、古琴在现代的境遇、古琴的好处、抚琴、琴音、余音绕梁。
+4. 词可以是具象物件、动作、情绪、场景、关系，也可以是「XX的来历/种类/形状/味道/样子」这类概念短语，或地域、机构、地标、时代、人物、作家、经典文学作品、节目与衍生作品、审美价值词、议题型提问（为什么要…、什么人适合…、怎么学…、谁…、什么时候…）；不要拘泥于名词，也不要把作品名、人物名、议题问句改写成物件。
+5. 每个词必须给出所属维度（必须是上面列出的维度原名之一）与一句简短理由（10–24 字），说明它与主题的具体语义联系。
+6. 排除检索噪声：免费、在线、下载、资源、贴吧、图片、视频、电影、攻略、百科、运镜、光线、色调、镜头等；排除明显脱离主题或凭空出现的突发道具。
+7. 总计输出 80–160 个互不重复的词，尽量包含与主题字面完全不重叠但概念强相关的词。
+8. 严格只输出一个 JSON 对象，不要任何解释或 markdown 之外的文字：
 {"core":"主题","terms":[{"term":"词","dimension":"维度名","reason":"语义理由"}]}`
 
 export async function requestConceptNetwork(
@@ -167,7 +220,7 @@ export async function requestConceptNetwork(
             `主题：${theme}`,
             specificContent ? `具体内容：${specificContent}` : '',
             mood ? `情绪基调：${mood}` : '',
-            '请按 14 个维度输出完整概念语义网络 JSON。',
+            `请按全部 ${ALL_CONCEPT_DIMENSIONS.length} 个维度输出完整概念语义网络 JSON，覆盖上位文化归属、历史沿革、地标机构、人物作品、衍生节目、技艺机理、审美价值与议题提问。`,
           ].filter(Boolean).join('\n') },
         ],
       }),
@@ -192,7 +245,7 @@ export async function requestConceptNetwork(
       const dim = typeof obj?.dimension === 'string' ? obj.dimension.trim() : ''
       const reason = typeof obj?.reason === 'string' ? obj.reason.trim() : ''
       if (!isCleanConceptTerm(term) || seen.has(term)) continue
-      if (!(CONCEPT_DIMENSIONS as readonly string[]).includes(dim)) continue
+      if (!ALL_CONCEPT_DIMENSIONS.includes(dim)) continue
       seen.add(term)
       terms.push({ term, dimension: dim as ConceptDimension, reason: reason.slice(0, 60) })
     }
@@ -238,7 +291,7 @@ export function conceptDimensionOf(term: string, network?: ConceptNetwork | null
   return network?.terms.find(t => t.term === term)?.dimension || null
 }
 
-// 按 14 个维度交织输出，保证词池覆盖分类/组成/同类/场所/特征/内涵/引申等全部角度
+// 按概念全维度交织输出，保证词池覆盖分类/组成/同类/场所/特征/内涵/引申/文化/人物作品/技艺/议题等全部角度
 export function interleaveByConcept(terms: string[], network?: ConceptNetwork | null): string[] {
   if (!network) return terms
   const buckets = new Map<ConceptDimension, string[]>()
@@ -248,7 +301,7 @@ export function interleaveByConcept(terms: string[], network?: ConceptNetwork | 
     if (dim) buckets.set(dim, [...(buckets.get(dim) || []), term])
     else rest.push(term)
   }
-  const dims = CONCEPT_DIMENSIONS.filter(d => buckets.get(d)?.length)
+  const dims = ALL_CONCEPT_DIMENSIONS.filter(d => buckets.get(d)?.length)
   const out: string[] = []
   let remaining = dims.reduce((n, d) => n + (buckets.get(d)?.length || 0), 0)
   while (remaining > 0) {

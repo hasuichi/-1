@@ -3,8 +3,8 @@ import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSignature, visualSimilarity } from './visualSanity'
 import {
-  buildLocalConceptNetwork, conceptRelevance, interleaveByConcept,
-  requestConceptNetwork, CONCEPT_DIMENSIONS, type ConceptNetwork,
+  buildLocalConceptNetwork, conceptDimensionOf, conceptRelevance, interleaveByConcept,
+  requestConceptNetwork, ALL_CONCEPT_DIMENSIONS, type ConceptDimension, type ConceptNetwork,
 } from './conceptNetwork'
 import type { ScriptModelConfig } from '../types'
 
@@ -12,9 +12,10 @@ import type { ScriptModelConfig } from '../types'
 function cleanTitle(raw: string): string {
   return raw
     .replace(/[（(].*?[)）]/g, '')
-    .replace(/[【】\[\]《》「」:：,，、。!！?？"'’“”\d]/g, '')
+    // 保留书名号内的作品名与议题提问词，只剥除无关标点
+    .replace(/[【】\[\]「」:：,，、。!！?？"'’“”\d]/g, '')
     .replace(/\s+/g, '')
-    .replace(/^(关于|有关|在|从|一个|一家|一只|一种|如何|怎样|为什么|什么是)/, '')
+    .replace(/^(关于|有关|在|从|一个|一家|一只|一种)/, '')
     .replace(/(是什么|怎么样|怎么办|在哪里|在哪看|有哪些|的意思|介绍|的拼音|的用法|是什么样子)$/, '')
     .trim()
 }
@@ -61,14 +62,25 @@ export function isThemeRelatedSuggestion(
   )
 }
 
-// 关键词不要求为名词：允许动作、情绪、氛围、关系、场景短语，但排除检索噪声、影视周边与技术参数
-const KEYWORD_NOISE =
-  /免费|在线观看|在线播放|完整版|高清|下载|网盘|资源|百度|贴吧|知乎|微博|豆瓣|官网|招聘|价格|多少钱|是什么|在哪看|怎么办|怎么样|好不好|有哪些|为什么|怎么|图片|视频|电影|日剧|电视剧|综艺|动漫|小说|漫画|游戏|百科|词条|教程|攻略|排行榜|最新|推荐|在线|播放|全集|迅雷|磁力|片源|字幕|预告|影评|剧情介绍|演员表|结局|百度百科|之恋|主角|人物介绍|角色|台词|主题曲|片尾曲|海报|剧照|拍摄|取景|同人|周边|手办|笔趣|顶点|起点中文|运镜|镜头|机位|光线|逆光|侧光|布光|色调|影调|转场|特效|专业|抽象|隐喻|象征|贴合|贴近|http|www|\.com|\.cn|\d{4}年/
+// 关键词不要求为名词：允许动作、情绪、氛围、关系、场景短语，以及作品名、人物名、议题提问与审美价值词
+// 硬性检索噪声：任何情况下都不得进入关键词池
+const HARD_NOISE =
+  /免费|在线观看|在线播放|完整版|高清|下载|网盘|资源|百度|贴吧|知乎|微博|豆瓣|官网|招聘|价格|多少钱|图片|视频|电影|日剧|电视剧|综艺|动漫|小说|漫画|游戏|百科|词条|教程|攻略|排行榜|最新|推荐|在线|播放|全集|迅雷|磁力|片源|字幕|预告|影评|剧情介绍|演员表|结局|百度百科|之恋|主角|人物介绍|角色|台词|主题曲|片尾曲|海报|剧照|拍摄|取景|同人|周边|手办|笔趣|顶点|起点中文|运镜|镜头|机位|光线|逆光|侧光|布光|色调|影调|转场|特效|专业|抽象|隐喻|象征|贴合|贴近|http|www|\.com|\.cn|\d{4}年/
+// 搜索引擎句式噪声：概念网络收录的「为什么要…/什么人适合…/怎么学…」类议题词豁免
+const SEARCH_SUFFIX_NOISE =
+  /是什么|在哪看|怎么办|怎么样|好不好|有哪些|为什么|怎么|介绍/
+const CONCEPT_QUESTION = (s: string) =>
+  /^(什么人|什么时候|为什么|怎么|如何|谁|哪些|哪里|哪个|什么)/.test(s)
+const WORK_TITLE = /《[^》]+》|节目/
 
 export function isValidKeyword(text: string): boolean {
   const s = cleanTitle(text)
-  if (s.length < 2 || s.length > 16) return false
-  if (KEYWORD_NOISE.test(s)) return false
+  if (s.length < 2 || s.length > 22) return false
+  if (HARD_NOISE.test(s)) return false
+  const isConceptTerm = (CONCEPT_QUESTION(s) && s.length >= 4 && !/^(是什么|为什么|怎么样|怎么办|好不好|有哪些|在哪看)$/.test(s)) ||
+    WORK_TITLE.test(s) ||
+    /(的来历|的种类|的形状|的味道|的样子|的历史|的故事|的文化|的由来|的做法|的讲究|的含义|代表什么|像什么|的好处|的难度|如何传承|在.*的境遇|适合弹|风土人情|经典文学)/.test(s)
+  if (!isConceptTerm && SEARCH_SUFFIX_NOISE.test(s)) return false
   if (/^\d+$/.test(s)) return false
   return /[\u4e00-\u9fa5A-Za-z]/.test(s)
 }
@@ -76,15 +88,32 @@ export function isValidKeyword(text: string): boolean {
 // 关键词角度：物件/动作/情绪/场景/关系，决定它在剧本中的正确呈现形式
 export type KeywordAngle = 'object' | 'action' | 'mood' | 'scene' | 'relation' | 'concept'
 
-// 概念短语（来历/种类/形状/味道/样子/文化等）不是物件，须以知识、台词或画面细节正确呈现
+// 概念短语与概念词（来历/种类/形状/味道/样子/文化/人物作品/节目/议题/审美价值等）不是物件，
+// 须化为可见物证、书页字样、陈列、举止或潜台词，不得当作道具摆放
 const CONCEPT_PHRASE =
-  /的来历|的种类|的形状|的味道|的样子|的历史|的故事|的文化|的由来|的做法|的讲究|的含义|代表什么|是什么|怎么吃|怎么做的|的寓意/
+  /的来历|的种类|的形状|的味道|的样子|的历史|的故事|的文化|的由来|的做法|的讲究|的含义|的寓意|代表什么|是什么|怎么吃|怎么做的|的琴音|琴音|发声原理|制作|技法|如何传承|怎么学|怎么弹|适合弹|适合人群|的好处|的难度|的境遇|的个性|的发展|的变化|风土人情|经典文学|中国文化|北京文化|^北京$|历史|地理|方言|北京话|首都|政治中心|文化中心|开国大典|三朝古都|老北京|地道|人文|高雅|优雅|典雅|陶冶情操|手指灵活|余音绕梁|高山流水|五声音阶|中国古典音乐|民乐|乐器|音乐|古琴曲|京剧|老舍|北京人|《[^》]+》|节目|^(什么人|什么时候|为什么|谁|哪些|哪里|哪个|如何|怎么)/
 const ACTION_WORD =
-  /追逐|奔跑|行走|靠近|离开|告别|重逢|翻|推|拉|拾|放|打开|合上|探索|寻找|等待|回望|跟随|飘|落|流|闪|响起|低语|交谈|转身|停留|出发|抵达|停步|错身|伸手|移开|环绕|匀开|扫过|晃动|滴落|升起|吃|喝|点餐|排队|外带|咬/
+  /追逐|奔跑|行走|靠近|离开|告别|重逢|翻|推|拉|拾|放|打开|合上|探索|寻找|等待|回望|跟随|飘|落|流|闪|响起|低语|交谈|转身|停留|出发|抵达|停步|错身|伸手|移开|环绕|匀开|扫过|晃动|滴落|升起|吃|喝|点餐|排队|外带|咬|抚琴|学琴|听琴|弹古琴|弹古筝/
 const MOOD_WORD =
-  /安静|平静|温暖|冷清|孤独|紧张|压抑|欢快|明亮|阴郁|克制|怅然|静谧|怀旧|温柔|肃穆|空旷|喧嚣|柔和|沉重|轻松|神秘|不安|坚定|忧郁|浪漫|荒凉|从容|孤寂|清凉|沉静|舒缓|紧绷|美味|多汁|松软|金黄|酥脆|香气|便利|烟火气/
+  /安静|平静|温暖|冷清|孤独|紧张|压抑|欢快|明亮|阴郁|克制|怅然|静谧|怀旧|温柔|肃穆|空旷|喧嚣|柔和|沉重|轻松|神秘|不安|坚定|忧郁|浪漫|荒凉|从容|孤寂|清凉|沉静|舒缓|紧绷|美味|多汁|松软|金黄|酥脆|香气|便利|烟火气|高雅|优雅|典雅|地道|市井/
 const RELATION_WORD =
   /重逢|告别|分别|相望|并肩|对峙|错过|等待|守护|陪伴|和解|依赖|距离|呼应|对照|连接|交接|回望|相随|错身/
+
+// 概念网络维度到剧本呈现角度的映射：网络精确命中时以维度为准，避免作品名、人物名、议题词被误判为物件
+const CONCEPT_DIM_ANGLE: Record<ConceptDimension, KeywordAngle> = {
+  '分类': 'concept', '属于什么': 'concept', '拆解后的内涵': 'concept', '文化内涵': 'concept',
+  '代表什么': 'concept', '可以由什么引申': 'concept', '可以引申出什么': 'concept',
+  '上位文化归属': 'concept', '历史沿革': 'concept', '城市职能与象征': 'concept',
+  '城市发展与变迁': 'concept', '人物与作家': 'concept', '经典文学与作品': 'concept',
+  '戏曲与艺术': 'concept', '当代节目与衍生作品': 'concept', '方言与风土': 'concept',
+  '技艺与技法': 'concept', '发声与机理': 'concept', '感官意象与典故': 'concept',
+  '学习门槛与适合人群': 'concept', '传承与现代境遇': 'concept', '议题与提问': 'concept',
+  '上位艺术类别': 'concept', '同类技艺与近邻': 'concept',
+  '身心价值与审美': 'mood', '市井性格': 'mood', '特征': 'mood',
+  '饮食与物产': 'object', '同类': 'object', '包含什么': 'object', '由什么组成': 'object',
+  '在哪里': 'scene', '地理与地标': 'scene', '机构与场所': 'scene',
+  '有什么经历': 'action', '与什么绑定': 'relation',
+}
 
 export function classifyKeywordAngle(term: string): KeywordAngle {
   const s = term.trim()
@@ -202,9 +231,11 @@ export function validateKeyword(
   if (BROKEN_BOUNDARY.test(term) || VERB_OBJECT_FRAGMENT.test(term)) {
     return { valid: false, angle: 'object', score: -1, reason: '词性残缺' }
   }
-  const angle = classifyKeywordAngle(term)
   const conceptScore = conceptRelevance(term, network)
   const inNetwork = conceptScore >= 9
+  const exactDim = conceptScore >= 12 ? conceptDimensionOf(term, network) : null
+  // 概念网络精确命中时以所属维度决定剧本呈现角度，保证作品名、人物名、议题问句、审美词正确落位
+  const angle: KeywordAngle = exactDim ? CONCEPT_DIM_ANGLE[exactDim] : classifyKeywordAngle(term)
   const anchorText = `${theme}${specificContent}`
   // 概念网络明确收录的词不再按泛化/回声规则否决；仅字面兜底时才启用严格防护
   if (!inNetwork && unanchoredGenericProp(term, anchorText)) {
@@ -358,10 +389,15 @@ export function buildSearchQueries(
     const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
     q.push(`${s1} 相关`, `${anchor} ${s2} 细节`, `${s2} 变化`)
   }
-  // 14 个概念语义维度直接作为检索词，触发「组成/同类/场所/代表/引申」等非字面联想
-  const dimShort = CONCEPT_DIMENSIONS.map(d => d.replace(/^由什么|^有什么|^可以|^与什么/, ''))
-  dimShort.forEach((d, idx) => q.push(`${t} ${d}`, `${anchors[idx % anchors.length]} ${d}`))
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 100)
+  // 概念语义全维度直接作为检索词，触发「组成/同类/场所/文化/人物作品/技艺/议题」等非字面联想
+  const dimShort = ALL_CONCEPT_DIMENSIONS.map(d => d.replace(/^由什么|^有什么|^可以|^与什么/, ''))
+  const rotatedDims = [...dimShort.slice(refreshIndex % dimShort.length), ...dimShort.slice(0, refreshIndex % dimShort.length)]
+  rotatedDims.slice(0, 30).forEach((d, idx) => q.push(`${t} ${d}`, `${anchors[idx % anchors.length]} ${d}`));
+  // 议题与提问类检索词，覆盖「来历 / 适合人群 / 传承 / 境遇 / 衍生作品」等概念短语
+  [`${t} 的来历`, `${t} 的历史`, `${t} 什么人适合`, `${t} 为什么要${coreAction || t}`,
+   `${t} 如何传承`, `${t} 在现代的境遇`, `${t} 衍生作品`, `${t} 相关文学作品`]
+    .forEach(item => q.push(item))
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 120)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
@@ -484,6 +520,7 @@ const ROOT_COMPOUND: Array<[RegExp, string[]]> = [
   [/箱|包|盒|袋/, ['盖', '扣', '锁', '带', '把', '边', '角', '影']],
   [/积水|水|雨|雪|波/, ['面', '边', '影', '纹', '光', '声', '洼', '滴落']],
   [/花|树|叶|草|枝/, ['瓣', '叶', '枝', '影', '香', '色', '痕']],
+  [/琴|弦|音/, ['弦', '身', '徽', '音', '案', '谱', '声', '谱页']],
 ]
 
 export function deriveAnchoredKeywords(
@@ -503,7 +540,8 @@ export function deriveAnchoredKeywords(
   const seen = new Set(exclude)
   for (const root of roots.slice(0, 8)) {
     const rule = ROOT_COMPOUND.find(([re]) => re.test(root))
-    const suffixes = Array.from(new Set([...(rule?.[1] || []), ...UNIVERSAL_SUFFIX]))
+    // 命中语义词根规则时只使用自然搭配；未命中才回退通用部位后缀，避免「古琴角」这类生造词
+    const suffixes = rule ? rule[1] : UNIVERSAL_SUFFIX
     for (const suffix of suffixes) {
       const term = `${root}${suffix}`
       if (seen.has(term) || out.includes(term)) continue
