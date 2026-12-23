@@ -635,6 +635,34 @@ function generateBeat(
 }
 
 // 静默生成内部剧本：先确立四幕剧情与逐镜事件，再交由引擎拆解成分镜
+// 本地剧本的文学润色：把模板化的空间测量词换成有画面感的白描，不新增设定、不违反物理约束
+const LITERARY_LOCAL: Array<[RegExp, string]> = [
+  [/间距清楚/g, '隔着一段安静距离'],
+  [/保持平稳间距/g, '各留着分寸'],
+  [/位置明确|位置未变/g, '停在原处'],
+  [/前后分明|层次分明|前后层次分明/g, '前后错落'],
+  [/边角与接缝/g, '边角磨出的浅痕'],
+  [/清晰可辨|清晰可见/g, '在光里显出轮廓'],
+  [/位置关系/g, '相对位置'],
+  [/空间关系完整可见/g, ''],
+  [/一览无余/g, '尽收眼底'],
+]
+function polishLocalText(text: string): string {
+  return LITERARY_LOCAL.reduce((t, [re, rep]) => t.replace(re, rep), text)
+    .replace(/[，,]{2,}/g, '，').replace(/^，|，$/g, '').trim()
+}
+function polishLocalBeat(beat: ScriptBeat): ScriptBeat {
+  return {
+    ...beat,
+    action: polishLocalText(beat.action),
+    effect: polishLocalText(beat.effect),
+    cause: polishLocalText(beat.cause),
+    goal: polishLocalText(beat.goal),
+    consequence: polishLocalText(beat.consequence),
+    themeBeat: polishLocalText(beat.themeBeat),
+  }
+}
+
 export function buildScriptPlan(
   params: GenerateParams,
   analysis: ThemeAnalysis,
@@ -674,7 +702,9 @@ export function buildScriptPlan(
   })
 
   const beats: ScriptBeat[] = arcs.map((arc, i) =>
-    generateBeat(params, analysis, i, count, arc, timeList[i], sequence.focus[i], sequence.supporting[i], undefined, seed)
+    polishLocalBeat(
+      generateBeat(params, analysis, i, count, arc, timeList[i], sequence.focus[i], sequence.supporting[i], undefined, seed)
+    )
   )
 
   const throughline = `起：${acts[0].summary}；承：${acts[1].summary}；转：${acts[2].summary}；合：${acts[3].summary}`
