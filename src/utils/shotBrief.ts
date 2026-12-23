@@ -13,23 +13,56 @@ import { resolveStyleProfile, type StyleProfile } from './styleProfiles'
 import { resolveVideoCategory, type VideoCategoryProfile } from './videoCategories'
 import type { ScriptBeat } from './scriptPlanner'
 
-// 画面简述：用一句话向用户解释该镜画面内容，简单易懂，不含专业术语，优先级最高
+// 把剧本书面语转成日常口语，去掉技术词与文学腔，只留「谁在用做什么、看到什么」
+const BRIEF_PLAIN: Array<[RegExp, string]> = [
+  [/一名[^，。；]*(?:的人物|人物)/g, '人物'],
+  [/俯身|弯下腰|身体前倾/g, '低下身'],
+  [/缓缓|慢慢|徐徐/g, '轻轻'],
+  [/保持宽阔间距并静置不动/g, '安静地停着，彼此隔开'],
+  [/间距收至最短|边缘几乎相接/g, '靠得很近'],
+  [/留出大面积空白/g, '四周空着'],
+  [/形成新的对照|形成明确呼应|位置关系随之改变|相对位置出现可辨变化/g, '位置变了'],
+  [/留下可辨的痕迹|留下可见变化|留下痕迹/g, '留下印记'],
+  [/位于画面一侧|位于远端/g, '在一旁'],
+  [/映出一线冷光|泛起浅淡反光/g, '泛着微光'],
+  [/空间关系完整可见|前后层次分明|层次清楚|位置分明|清晰可辨|位置明确|视觉中心|填满画面|前景与背景分明/g, ''],
+  [/\{[^}]+\}/g, ''],
+  [/；/g, '，'],
+]
+
+function plainLanguage(text: string, hasCharacter: boolean): string {
+  let out = text
+  for (const [re, rep] of BRIEF_PLAIN) out = out.replace(re, rep)
+  if (!hasCharacter) out = out.replace(/^人物[，,]?/, '').replace(/人物|她|他|双手|面部|指尖|脚步/g, '')
+  return out
+    .replace(/[，,]{2,}/g, '，')
+    .replace(/^[，,、\s]+|[，,、\s]+$/g, '')
+    .replace(/^，|，$/g, '')
+    .trim()
+}
+
+// 画面简述：用一句通俗易懂的话解释「这一镜看到了什么」，不含专业术语，优先级最高
 export function buildShotBrief(beat: ScriptBeat, hasCharacter: boolean): string {
   const clauses = beat.action.split(/[，；]/).map(s => s.trim()).filter(Boolean)
     .filter(c => !/空间关系完整可见|前后层次分明|层次清楚|位置分明|清晰可辨|位置明确/.test(c))
     .filter(c => hasCharacter || !/人物|人脸|手部|人形|剪影/.test(c))
-  const simplified = clauses.map(c =>
-    hasCharacter ? c.replace(/一名[^，。；]*(?:的人物|人物)/, '人物') : c.replace(/^人物/, '')
-  )
-  let brief = simplified.slice(0, 2).join('，') || beat.focus
-  // 关键词句段属于剧本可见动作的一部分，优先进入画面简述，保证关键词真正落实到最高优先级画面
-  const cue = beat.keywordCue?.split(/[；;]/)[0]?.trim() || ''
-  if (cue && !brief.includes(cue) && (hasCharacter || !/人物|她|他|双手|面部|脚步|指尖/.test(cue))) {
-    const merged = `${trimEndPunctuation(brief)}，${trimEndPunctuation(cue)}`
-    brief = merged.length <= 46 ? merged : cue
+  const simplified = clauses.map(c => plainLanguage(c, hasCharacter)).filter(Boolean)
+  const outcome = plainLanguage(beat.effect.split(/[；;]/)[0] || '', hasCharacter)
+  let brief = simplified[0] || plainLanguage(beat.focus, hasCharacter)
+  if (simplified[1] && brief.length + simplified[1].length <= 32) {
+    brief = `${trimEndPunctuation(brief)}，${trimEndPunctuation(simplified[1])}`
+  } else if (outcome && outcome.length <= 20 && brief.length + outcome.length <= 34 && !brief.includes(outcome)) {
+    brief = `${trimEndPunctuation(brief)}，${trimEndPunctuation(outcome)}`
   }
-  if (brief.length > 46) brief = simplified[0] || beat.focus
-  if (brief.length > 46) brief = `${brief.slice(0, 44)}…`
+  // 关键词句段同样转为大白话，保证关键词落实到最高优先级画面但不出现书面腔
+  const cue = plainLanguage(beat.keywordCue?.split(/[；;]/)[0] || '', hasCharacter)
+  if (cue && cue.length <= 26 && !brief.includes(cue) && (hasCharacter || !/人物|她|他|双手|面部|脚步|指尖/.test(cue))) {
+    const merged = `${trimEndPunctuation(brief)}，${trimEndPunctuation(cue)}`
+    brief = merged.length <= 40 ? merged : brief
+  }
+  brief = plainLanguage(brief, hasCharacter)
+  if (brief.length > 40) brief = simplified[0] || plainLanguage(beat.focus, hasCharacter)
+  if (brief.length > 40) brief = `${brief.slice(0, 38)}`
   if (!/[。！？]$/.test(brief)) brief += '。'
   return brief
 }

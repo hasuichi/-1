@@ -373,6 +373,13 @@ const ACTION_PATTERNS: Array<{ test: RegExp; action: string }> = [
   { test: /等待|守候/, action: '等待' },
   { test: /制作|手作|烹饪|建造|修复/, action: '专注制作' },
   { test: /庆祝|欢聚|聚会/, action: '欢聚' },
+  { test: /翻书|翻页|阅读|读书/, action: '翻书' },
+  { test: /书写|写字|记录|抄写/, action: '书写' },
+  { test: /修理|修复|调配|组装/, action: '修理' },
+  { test: /整理|收拾|归位|排列/, action: '整理' },
+  { test: /拍摄|取景|凝视|观察/, action: '观察' },
+  { test: /清扫|擦拭|打扫/, action: '清扫' },
+  { test: /开启|打开|合上|关上/, action: '开启' },
 ]
 
 // 主题文本中的有效双字片段：排除纯虚词组合，用于过滤规则物件池里的泛化项
@@ -410,7 +417,11 @@ function extractThemeCore(theme: string, fallbackProps: string[], themeNouns: st
   for (const a of ACTION_PATTERNS) {
     if (a.test.test(theme)) { coreAction = a.action; tokens.push(a.action); break }
   }
-  if (!coreAction) coreAction = '行进与停留'
+  if (!coreAction) {
+    const tail = theme.split(coreObject).pop() || ''
+    const verb = tail.match(/[\u4e00-\u9fa5]{2,4}/)?.[0] || ''
+    coreAction = verb && !/^(中的|里的|与|和|清晨|黄昏|深夜|午后|场景)/.test(verb) ? verb : '位置变化'
+  }
   // 抽取主题中的具象名词片段作为强相关词
   const nounMatches = theme.match(/[\u4e00-\u9fa5]{2,4}/g) || []
   nounMatches.forEach(n => { if (n.length >= 2) tokens.push(n) })
@@ -555,24 +566,24 @@ export function buildNarration(
 // ---------- 无人物专用旁白（画面无人物，仅以景物与物件叙事） ----------
 export const NO_CHARACTER_NARRATION: Record<Arc, string[]> = {
   opening: [
-    '在{setting}，关于{theme}的画面，从这里缓缓展开。',
-    '{detail}静静留在原处，成为{theme}留给视线的第一处线索。',
-    '一切从{setting}开始，{theme}就藏在这些具体的物件之间。',
+    '光先落下来，画面安静地铺开。',
+    '一切从这件静物开始。',
+    '此刻还没有声响，只有物件各自的位置。',
   ],
   development: [
-    '沿着{setting}往里走，{detail}与{prop}依次进入视野。',
-    '没有人物打扰，{setting}自身的纹路与秩序慢慢显现。',
-    '一处{detail}，串起{setting}里关于{theme}的更多细节。',
+    '一处细微的变动，牵动了旁边的另一件。',
+    '画面里没有谁开口，变化却已经发生。',
+    '视线顺着物件的边缘，慢慢移到下一处。',
   ],
   climax: [
-    '所有细节在此刻汇拢，{theme}的全貌终于清晰。',
-    '{prop}与{detail}并列于画面中央，成为最有力的见证。',
-    '这一刻，{setting}把{theme}最具体的部分呈现在眼前。',
+    '两件东西靠得从未这样近。',
+    '停顿只持续了一瞬，结果已经落定。',
+    '所有安静的铺垫，都汇在这一下里。',
   ],
   ending: [
-    '当画面安静下来，{setting}仍保留着{theme}的痕迹。',
-    '{detail}归于原位，{setting}把答案留在了看得见的地方。',
-    '关于{theme}，无需多言，{setting}本身已说明一切。',
+    '声响退去，物件仍停在原处。',
+    '留下的痕迹，比开始更清楚。',
+    '画面慢慢空下来，余下的部分交给光。',
   ],
 }
 
@@ -707,9 +718,9 @@ const ARC_VISUAL_CONTENT: Record<Arc, { char: string[]; nochar: string[] }> = {
       '{subject}转过身正对{setting}深处，双手握紧{prop}，{detail}位于脚边，姿态果断',
     ],
     nochar: [
-      '{prop}与{detail}在画面中心紧密交汇，{setting}中的元素向视觉中心聚拢',
-      '{prop2}倾倒或移位，{detail}紧邻其侧，{prop}在前景形成明确的前后对照',
-      '{setting}的{prop}与{prop2}在画面中央并列，{detail}穿插其间，物件关系紧凑',
+      '{prop}与{detail}挨得比之前更近，周围的光线在这一处收拢',
+      '{prop2}微微移位，{detail}紧邻其侧，{prop}留在近处衬着这一刻',
+      '{prop}与{prop2}并肩停在{setting}中段，{detail}落在它们之间，像刚经历了一次靠近',
     ],
   },
   ending: {
@@ -741,24 +752,24 @@ export interface ConcreteVisualPlan {
 // 主题锚点句：把全片核心对象与核心行为按叙事阶段织入每一镜，多套变体降低模板感
 const THEME_BEAT: Record<Arc, string[]> = {
   opening: [
-    '{core}在{setting}中清晰可见，为{action}拉开序幕',
-    '{setting}之内，{core}率先入画，{action}由此处起步',
-    '开篇以{core}点明所在，{action}的端倪已在画面中埋下',
+    '{core}静静待在{setting}里，{action}还没开始，光先落在了它旁边',
+    '{core}留在原处，周围的陈设还没动，{action}只差一个起头',
+    '{setting}里最先看到的是{core}，它的边缘沾着一点刚落下的光',
   ],
   development: [
-    '{core}与{action}的具体线索在画面中形成前后呼应',
-    '围绕{core}展开的{action}逐步显形，细节彼此衔接',
-    '{core}旁留有与{action}相关的物件，与前镜形成连贯',
+    '{core}附近多了些细微变动，{action}顺着这些痕迹一点点往前走',
+    '{action}慢慢绕着{core}展开，边上的物件也跟着换了位置',
+    '{core}旁新露出的一处细节，把{action}带向了下一步',
   ],
   climax: [
-    '{core}处于画面焦点，与{action}直接相关的动作正在发生',
-    '{action}在{core}处骤然收紧，画面元素向主体汇聚',
-    '一切铺陈指向{core}，{action}在此刻抵达最紧绷的状态',
+    '{action}在{core}处收拢，周围的一切都像屏住了呼吸',
+    '{core}被推到最紧的一瞬，{action}终于落到了它身上',
+    '这一下过后，{core}与旁边物件的距离再也回不到最初',
   ],
   ending: [
-    '{core}与{setting}重新归于安静，{action}的痕迹留在画面里',
-    '{core}依旧在原位，{action}落定后画面留出从容余白',
-    '随着{action}收束，{core}与{setting}一同回到平静',
+    '{action}停了下来，{core}仍留在{setting}里，像什么都没发生过，又像什么都变了',
+    '{core}回到安静的位置，{action}留下的浅浅印记还在光里',
+    '{setting}慢慢空下来，只有{core}旁的痕迹替这一刻作证',
   ],
 }
 

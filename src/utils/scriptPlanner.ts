@@ -763,22 +763,23 @@ function keywordCueClause(
   const concise = beat.duration <= 3
   if (angle === 'action') {
     if (concise) return `${term}的痕迹落在${focus}旁`
+    const along = analysis.coreAction && analysis.coreAction !== term ? `顺着${analysis.coreAction}` : '继续'
     return hasCharacter
-      ? [`${term}的动作在${focus}与${core}之间展开，${focus}的位置随之改变`,
-         `以${term}为线索，${focus}沿${analysis.coreAction}向${core}靠近`,
-         `${term}经过${focus}旁，${focus}与${core}的间距出现可辨变化`][salt]
-      : [`${term}留下的痕迹落在${focus}与${core}之间`,
-         `以${term}为线索，${focus}与${core}的相对位置出现可辨变化`,
-         `${term}沿${focus}向${core}延伸，留下可见变化`][salt]
+      ? [`${term}时，${focus}被轻轻挪动，离${core}近了一点`,
+         `${term}之后，${focus}${along}向${core}靠过去`,
+         `${term}经过${focus}旁，旁边的物件也跟着换了位置`][salt]
+      : [`${term}过后，${focus}与${core}之间多了一处浅浅的印记`,
+         `${focus}${along}移了一段，停在${core}近旁`,
+         `${term}沿着${focus}向${core}延伸，留下一道细微变化`][salt]
   }
   if (angle === 'mood') {
     const quiet = /安静|静谧|平静|沉静|克制|从容|柔和|温柔|舒缓|怀旧/.test(term)
     const lonely = /孤独|空旷|荒凉|孤寂|冷清|清冷/.test(term)
     const tense = /紧张|压抑|不安|紧绷|沉重|忧郁|阴郁/.test(term)
-    if (quiet) return `${focus}与${core}保持宽阔间距并静置不动，表面只留一处浅淡反光`
-    if (lonely) return `${focus}单独留在${analysis.setting}一侧，四周留出大面积空白，${core}位于远端`
-    if (tense) return `${focus}与${core}的间距收至最短，边缘几乎相接，周围物件紧密靠拢`
-    return `${focus}与${core}并排置于开阔处，间距均匀舒展，表面纹理清楚可辨`
+    if (quiet) return `周围物件与${core}隔开一段距离，静静停在原处，表面只留一处浅淡反光`
+    if (lonely) return `${core}单独留在画面一侧，四周空着，远端只剩模糊的轮廓`
+    if (tense) return `周围物件紧密靠拢在${core}近旁，边沿几乎相接，光影收得更紧`
+    return `${core}置于开阔处，周围物件间距均匀舒展，表面泛着柔和的光`
   }
   if (angle === 'scene' || angle === 'object') {
     if (concise) return `${term}静置于${focus}近旁`
@@ -972,15 +973,15 @@ function frameFits(shotSize: ShotSize, frame: string, beat: ScriptBeat): boolean
 
 function neutralFrame(shotSize: ShotSize, beat: ScriptBeat): string {
   if (shotSize === '大远景' || shotSize === '远景') {
-    return `${beat.scene}的空间范围完整展开，${beat.focus}与${beat.supporting}在远处位置分明`
+    return `${beat.focus}与${beat.supporting}落在开阔处，远处的轮廓在光里渐次淡开`
   }
   if (shotSize === '全景' || shotSize === '中全景') {
-    return `${beat.scene}的完整空间入画，${beat.focus}与${beat.supporting}各有清楚位置`
+    return `${beat.focus}与${beat.supporting}同处一段完整的空间，周围陈设顺着视线自然铺开`
   }
   if (shotSize === '特写' || shotSize === '大特写') {
-    return `${beat.focus}与${beat.supporting}相接的局部填满画框，边缘与材质分明`
+    return `${beat.focus}与${beat.supporting}相接的一角被放大，材质与边沿的细微起伏清晰可感`
   }
-  return `${beat.focus}与${beat.supporting}在画面中位置分明，${beat.scene}的局部结构清晰`
+  return `${beat.focus}停在画面里，${beat.supporting}在其身旁，背后的陈设静静衬着`
 }
 
 // 精简画面描述：消除重复场景短语、空泛套话、不确定措辞与高度相似分句
@@ -996,7 +997,11 @@ function refineVisualText(text: string, setting: string): string {
       out = `${head}${tail}`
     }
   }
-  for (const cliche of ['空间关系完整可见', '位置明确', '清晰可辨', '清晰呈现', '清晰可数', '分明']) {
+  for (const cliche of [
+    '空间关系完整可见', '位置明确', '清晰可辨', '清晰呈现', '清晰可数', '分明',
+    '层次分明', '空间秩序分明', '视觉中心', '一览无余', '约占五分之一', '位置分明',
+    '构成明确的前后位置关系', '前后层次分明', '空间关系',
+  ]) {
     const first = out.indexOf(cliche)
     if (first >= 0) {
       const second = out.indexOf(cliche, first + cliche.length)
@@ -1006,6 +1011,8 @@ function refineVisualText(text: string, setting: string): string {
   const clauses = out.split('；').map(s => s.trim()).filter(Boolean)
   const kept: string[] = []
   clauses.forEach(c => {
+    // 剔除机械套话尾句，保留真正有动作与画面感的描述
+    if (/清晰可辨|间距清楚|位置未变|位置较前镜改变|表面痕迹/.test(c) && clauses.length > 1) return
     if (!kept.some(prev => prev === c || visualSimilarity(prev, c) >= 0.62)) kept.push(c)
   })
   return kept.join('；')
@@ -1017,15 +1024,44 @@ function refineVisualText(text: string, setting: string): string {
     .trim()
 }
 
-// 材质级艺术细节：只写可见的质感与光影反应，为长镜增加具体画面层次，不堆抽象评价
-const ARTISTIC_DETAIL: Array<[RegExp, string]> = [
-  [/纸|书|报|信封/, '纸页边缘微微翘起'],
-  [/金属|栏杆|铁|锁|钥|铜/, '金属表面映出一线冷光'],
-  [/木|门|桌|箱|椅/, '木纹沿着边角自然延伸'],
-  [/布|伞|衣|帘|塑料|雨披/, '布面褶皱随物件轮廓自然垂落'],
-  [/玻璃|窗|杯|瓶|瓷/, '光滑表面留下一道浅浅反光'],
-  [/积水|水|雪|冰/, '水面映出相邻物件的模糊轮廓'],
+// 材质级艺术细节：每类材质提供多套有画面感的可见细节，按镜序轮换，避免机械重复
+const ARTISTIC_DETAILS: Array<[RegExp, string[]]> = [
+  [/纸|书|报|信封/, [
+    '纸页边缘轻轻翘起，斜光在纸面铺开一层温软的浅色',
+    '翻起的纸角带出一道细影，落在相邻的一页上',
+    '纸纤维在侧光里显出细密起伏，边角微微卷着',
+  ]],
+  [/金属|栏杆|铁|锁|钥|铜/, [
+    '金属边沿掠过一线冷光，细小的磨痕隐约可见',
+    '交错的金属面映出一点微亮，把近旁的轮廓收了进去',
+    '旧金属的表面泛着哑光，边角的弧线被光轻轻勾出',
+  ]],
+  [/木|门|桌|箱|椅/, [
+    '木纹顺着边角蜿蜒，旧漆在光下透出温润的哑光',
+    '桌面上一道浅浅旧痕，被侧光悄悄勾出轮廓',
+    '木件的棱角磨得圆润，细微的纹理在光影里慢慢显出来',
+  ]],
+  [/布|伞|衣|帘|塑料|雨披/, [
+    '布面垂下柔软的褶皱，边缘在微风里轻轻晃了一下',
+    '织物的细密折痕顺着轮廓铺开，明暗跟着缓缓起伏',
+    '一层薄薄的布影落在旁边，把物件的边线衬得更柔和',
+  ]],
+  [/玻璃|窗|杯|瓶|瓷/, [
+    '玻璃边缘凝着一点亮光，把旁边的轮廓轻轻映出来',
+    '光滑的瓷面留下一道浅浅反光，像替这一刻停了半秒',
+    '透亮的器壁里晃着淡淡的光，细小的水痕贴在边沿',
+  ]],
+  [/积水|水|雪|冰/, [
+    '水面映出相邻物件的模糊倒影，细纹轻轻散开',
+    '浅浅的水光贴着地面铺开，把附近的轮廓轻轻收了进去',
+    '薄薄一层湿意泛着微亮，映出一点安静的影子',
+  ]],
 ]
+const ARTISTIC_DETAIL = (focus: string, seed: number): string => {
+  const group = ARTISTIC_DETAILS.find(([re]) => re.test(focus))?.[1]
+  if (!group?.length) return ''
+  return group[Math.abs(seed) % group.length]
+}
 
 // 拆解剧本为单镜画面描述：以剧本动作/效果为准，取景骨架须与景别和动作相容，并按单镜时长裁剪
 export function composeShotVisual(plan: ShotVisualPlan): { description: string; signature: string } {
@@ -1052,7 +1088,7 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     { text: frame ? fillVisual(frame, safeBeat) : neutralFrame(shotSize, safeBeat), priority: 2 },
     ...(needsTheme && beat.themeBeat ? [{ text: beat.themeBeat, priority: 3 }] : []),
     ...((beat.duration || 4) >= 6
-      ? [{ text: ARTISTIC_DETAIL.find(([re]) => re.test(focus))?.[1] || '', priority: 4 }]
+      ? [{ text: ARTISTIC_DETAIL(focus, beat.index + (beat.variant || 0)), priority: 4 }]
       : []),
   ]
   const selected = prioritized.filter(p => p.text).sort((a, b) => a.priority - b.priority)
@@ -1065,7 +1101,10 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     }
   })
   const parts = chosen.sort((a, b) => a.priority - b.priority).map(p => p.text)
-  let description = refineVisualText(parts.join('；').replace(/；；+/g, '；'), beat.scene)
+  // 动作与结果用逗号连成有先后顺序的一句，其余补充另起分句，避免「；」堆砌的机械清单感
+  const lead = [parts[0], parts[1]].filter(Boolean).join('，')
+  const rest = parts.slice(2).join('；')
+  let description = refineVisualText([lead, rest].filter(Boolean).join('；'), beat.scene)
   if (hasCharacter) {
     const subject = beat.subject
     if (!description.includes(subject)) {

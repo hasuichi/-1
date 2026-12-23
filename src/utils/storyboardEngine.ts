@@ -26,7 +26,7 @@ import {
 import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, isNearDuplicate, splitKeywords } from './suggestions'
 import { isConcreteNoun } from './wordClass'
 import { sanitizeVisualDescription, visualSimilarity } from './visualSanity'
-import { buildScriptPlan, composeShotVisual, refreshScriptBeat, type ScriptPlan } from './scriptPlanner'
+import { buildScriptPlan, composeShotVisual, refreshScriptBeat, type ScriptBeat, type ScriptPlan } from './scriptPlanner'
 import {
   adaptCameraMoveToVisual,
   adaptLightingToVisual,
@@ -152,56 +152,70 @@ function composeAudio(
   return `${prefix}；${foley}；${tail}；${category.audioStyle}；${analysis.audio}；配合「${effect.name}」做声音衔接`
 }
 
-function fillPlaceholders(text: string, analysis: ThemeAnalysis, prop: string): string {
-  return text
-    .replace(/\{theme\}/g, analysis.subject)
-    .replace(/\{setting\}/g, analysis.setting)
-    .replace(/\{detail\}/g, analysis.detail)
-    .replace(/\{core\}/g, analysis.coreObject)
-    .replace(/\{action\}/g, analysis.coreAction)
-    .replace(/\{prop\}/g, prop)
-}
+// 从剧本中提炼一句简单、可听的短句：台词/旁白只允许陈述本镜真实发生的事，不杜撰情节或硬塞主题口号
+const HUMAN_ACTION = /把|将|拿|放|推|拉|翻|合|打开|关上|走近|靠近|退|停|按住|扶|抬|移|摆|收|看|等|找|驻足|拾|提起|松开|按住/
+const NARRATION_NOISE = /空间关系|位置分明|层次分明|清晰可辨|清晰呈现|视觉中心|间距清楚|位置未变|位置较前镜改变|留在原处|保持平稳间距|表面痕迹/
 
-// 台词库用尽时按本镜焦点生成紧扣画面的具体句式，避免无意义复用同一句台词
-const FOCUS_DIALOGUE = [
-  '「{focus}就在这里，别碰它。」',
-  '「先把{focus}放稳，再看{core}。」',
-  '「{focus}和{core}的距离又近了一点。」',
-  '「{support}的位置变了，{focus}还在原处。」',
-  '「这一次，让{focus}留在{setting}里。」',
-  '「{focus}的边缘已经贴住{core}了。」',
-]
+function spokenClause(text: string, requireHumanAction = false): string {
+  const first = text.split(/[；;]/)[0] || ''
+  return first.split(/[，,]/).map(s => s.trim())
+    .filter(s => s.length >= 4 && s.length <= 24 && !NARRATION_NOISE.test(s))
+    .filter(s => !requireHumanAction || HUMAN_ACTION.test(s))
+    .map(s => s
+      .replace(/^一名[^，。；]*(?:的人物|人物)[，,]?/, '')
+      .replace(/^(人物|她|他)[，,]?/, '')
+      .replace(/^(将|把)/, '把')
+      .replace(/[。！？]$/, '')
+      .trim())
+    .find(s => s.length >= 4 && s.length <= 24) || ''
+}
 
 function composeDialogue(
   arc: Arc,
-  analysis: ThemeAnalysis,
   category: VideoCategoryProfile,
   hasCharacter: boolean,
   seed: number,
   index: number,
   focus: string,
-  usedLines: Set<string>
+  usedLines: Set<string>,
+  beat?: ScriptBeat
 ): string {
-  const prop = analysis.props[Math.floor(deterministic(seed, index * 11 + 5)) % analysis.props.length]
-  const byArc = hasCharacter ? category.dialogueLines : NO_CHARACTER_NARRATION
-  const arcPool = byArc[arc]
-  const allPool = Object.values(byArc).flat()
-  const themed = (arr: string[]) => {
-    const t = arr.filter(l => /\{theme\}|\{core\}|\{action\}|\{setting\}/.test(l))
-    return t.length ? t : arr
+  const action = beat ? spokenClause(beat.action, hasCharacter) : ''
+  const effect = beat ? spokenClause(beat.effect, false) : ''
+  let line = ''
+  if (hasCharacter) {
+    // 人物台词只说本镜自己正在做的动作，不念景物、不背主题口号
+    if (action) line = `「${action}。」`
+    if (!line || usedLines.has(line)) {
+      const pool = [...category.dialogueLines[arc], ...Object.values(category.dialogueLines).flat()]
+        .filter(l => !usedLines.has(l))
+      line = pool.length ? pick(pool, seed, index * 7 + 3) : (action ? `「${action}。」` : '「……」')
+    }
+  } else {
+    // 无人物旁白：一句克制、自然的观察，不照抄整段画面描述，也不提「人物/往里走」
+    const detail = effect || action
+    const detailClean = detail.replace(/人物|她|他|脚步|双手|面部|指尖/g, '').trim()
+    // 位置/间距类套话不适合直接念成旁白，改用自然观察句
+    const positional = /位于|停在|留在原处|位置|间距|相接|纵深处|一侧/.test(detailClean)
+    const candidates = positional
+      ? [
+          NO_CHARACTER_NARRATION[arc][(index + seed) % NO_CHARACTER_NARRATION[arc].length],
+          `${focus}静静待着，光慢慢移过它旁边。`,
+          `只有${focus}在一旁，周围安静下来。`,
+        ]
+      : [
+          detailClean ? `${detailClean}。` : '',
+          detailClean ? `画面里，${detailClean}。` : '',
+          `${focus}停在那里，时间像慢了半拍。`,
+          `只剩${focus}和周围的光，静静待着。`,
+        ]
+    const natural = candidates.find(s =>
+      s && s.length <= 32 && !usedLines.has(s) && !/关于|主题|故事|镜头|观众|没有人物|NARRATION/.test(s)
+    )
+    line = natural || NO_CHARACTER_NARRATION[arc].filter(l => !usedLines.has(l))[0] || NO_CHARACTER_NARRATION[arc][0]
   }
-  // 优先本幕未用且紧扣主题的台词，不足时跨幕调用未用句式，仍不足则按焦点生成具体台词
-  const freshArc = themed(arcPool).filter(l => !usedLines.has(l))
-  const freshAll = themed(allPool).filter(l => !usedLines.has(l))
-  const source = freshArc.length ? freshArc : freshAll.length ? freshAll : []
-  const line = source.length
-    ? pick(source, seed, index * 7 + 3)
-    : FOCUS_DIALOGUE[(index + Math.floor(deterministic(seed, index * 5))) % FOCUS_DIALOGUE.length]
   usedLines.add(line)
-  // 台词不硬贴主题口号：主题由画面、动作与物件承载，避免「关于X…」式说教
-  return `${hasCharacter ? '台词' : '旁白'}：${fillPlaceholders(line, analysis, prop)
-    .replace(/\{focus\}/g, focus)
-    .replace(/\{support\}/g, analysis.props[(index + 1) % analysis.props.length])}`
+  return `${hasCharacter ? '台词' : '旁白'}：${line}`
 }
 
 export function buildGlobalVisual(
@@ -357,7 +371,7 @@ export function createDraftStoryboard(
     prevMove = cameraMove
     const lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
     const dialogue = defaultNarration
-      ? composeDialogue(arc, analysis, category, hasCharacter, seed, i, beat.focus || analysis.coreObject, usedDialogue)
+      ? composeDialogue(arc, category, hasCharacter, seed, i, beat.focus || analysis.coreObject, usedDialogue, beat)
       : ''
     const shotBase = { brief, shotSize, cameraMove, description, lighting }
 
