@@ -1,5 +1,5 @@
 import { searchWeb, type SearchResult } from './search'
-import { extractNounPhrases, isConcreteNoun } from './wordClass'
+import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSimilarity } from './visualSanity'
 
@@ -135,7 +135,7 @@ const GENERIC_ITEMS = [
   '折扇', '编织篮', '陶罐', '门环', '旧皮箱', '木栅栏', '雨伞架', '风铃',
 ]
 
-export const SUGGESTIONS_PER_ROUND = 16
+export const SUGGESTIONS_PER_ROUND = 20
 
 export function buildSuggestionPool(theme: string): string[] {
   const input = theme.trim()
@@ -208,6 +208,25 @@ export function isValidKeyword(text: string): boolean {
   return /[\u4e00-\u9fa5A-Za-z]/.test(s)
 }
 
+// 关键词角度：物件/动作/情绪/场景/关系，决定它在剧本中的正确呈现形式
+export type KeywordAngle = 'object' | 'action' | 'mood' | 'scene' | 'relation'
+
+const ACTION_WORD =
+  /追逐|奔跑|行走|靠近|离开|告别|重逢|翻|推|拉|拾|放|打开|合上|探索|寻找|等待|回望|跟随|飘|落|流|闪|响起|低语|交谈|转身|停留|出发|抵达|停步|错身|伸手|移开|环绕|匀开|扫过|晃动|滴落|升起/
+const MOOD_WORD =
+  /安静|平静|温暖|冷清|孤独|紧张|压抑|欢快|明亮|阴郁|克制|怅然|静谧|怀旧|温柔|肃穆|空旷|喧嚣|柔和|沉重|轻松|神秘|不安|坚定|忧郁|浪漫|荒凉|从容|孤寂|清凉|沉静|舒缓|紧绷/
+const RELATION_WORD =
+  /重逢|告别|分别|相望|并肩|对峙|错过|等待|守护|陪伴|和解|依赖|距离|呼应|对照|连接|交接|回望|相随|错身/
+
+export function classifyKeywordAngle(term: string): KeywordAngle {
+  const s = term.trim()
+  if (RELATION_WORD.test(s)) return 'relation'
+  if (MOOD_WORD.test(s)) return 'mood'
+  if (ACTION_WORD.test(s)) return 'action'
+  if (isConcreteNoun(s)) return isFixedObject(s) ? 'scene' : 'object'
+  return 'scene'
+}
+
 // 关键词分类：具象物件可进入焦点/陪衬槽位；动作、情绪、氛围、关系类只参与剧情推进与画面基调
 export function classifyKeyword(text: string): 'object' | 'narrative' {
   return isConcreteNoun(text) ? 'object' : 'narrative'
@@ -217,10 +236,20 @@ export function splitKeywords(items: string[]): { objects: string[]; narratives:
   const objects: string[] = []
   const narratives: string[] = []
   Array.from(new Set(items.map(s => s.trim()).filter(Boolean))).forEach(item => {
-    if (classifyKeyword(item) === 'object') objects.push(item)
+    // 按角度判断：动作/情绪/关系/场景词即使字面以名词字收尾（如「翻书」）也不得塞进物件槽位
+    if (classifyKeywordAngle(item) === 'object') objects.push(item)
     else narratives.push(item)
   })
   return { objects, narratives }
+}
+
+// 按角度归类关键词，保证剧本中以对应形式体现而非一律当作物件
+export function groupKeywordsByAngle(items: string[]): Record<KeywordAngle, string[]> {
+  const out: Record<KeywordAngle, string[]> = { object: [], action: [], mood: [], scene: [], relation: [] }
+  Array.from(new Set(items.map(s => s.trim()).filter(Boolean))).forEach(item => {
+    out[classifyKeywordAngle(item)].push(item)
+  })
+  return out
 }
 
 // 泛指时间/天气词：单独命中不足以证明与主题物件或事件相关
@@ -266,7 +295,8 @@ export function extractWebSuggestions(
       const term = cleanTitle(raw)
       if (!isValidKeyword(term) || scored.has(term)) continue
       const score = keywordRelevance(term, theme, coreObject, coreAction, specificContent)
-      if (score < 2) continue
+      // 严格相关性：须命中具体内容锚、核心对象/行为，或至少两个主题有效双字锚
+      if (score < 3) continue
       scored.set(term, score)
     }
   }
@@ -278,22 +308,30 @@ export function extractWebSuggestions(
     // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
     if (out.some(prev => visualSimilarity(term, prev) >= 0.78)) continue
     out.push(term)
-    if (out.length >= 100) break
+    if (out.length >= 200) break
   }
   return out
 }
 
+// 多角度检索词：主体、行为、场景、道具、材质、动作、情绪、关系、时间、细节，兼顾丰富度与主题锚定
 export function buildSearchQueries(theme: string, coreObject: string, coreAction: string, specificContent = ''): string[] {
   const t = theme.trim()
-  // 多维度检索词：主题原文、核心对象/行为、具体内容名词、主题搭配场景与氛围，扩大关键词来源
-  const q: string[] = [t]
-  if (coreObject && coreObject !== t) q.push(coreObject)
-  if (coreAction && coreAction !== t) q.push(`${coreObject || t} ${coreAction}`.trim())
-  const nouns = extractNounPhrases(`${t} ${specificContent}`)
-  nouns.slice(0, 4).forEach(n => q.push(n))
+  const q: string[] = [
+    t,
+    coreObject,
+    `${coreObject || t} ${coreAction}`.trim(),
+    ...extractNounPhrases(`${t} ${specificContent}`).slice(0, 4),
+    `${t} 场景 空间`,
+    `${t} 物件 道具`,
+    `${t} 动作 细节`,
+    `${t} 情绪 氛围`,
+    `${t} 关系 变化`,
+    `${coreObject || t} 材质 纹理`,
+    `${t} 光线 时间`,
+    `${coreObject || t} 特写 局部`,
+  ]
   if (specificContent.trim()) q.push(specificContent.trim().slice(0, 20))
-  if (coreObject) q.push(`${t} 场景 细节`)
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 8)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 12)
 }
 
 // 通过联网检索产生主题相关关键词池，全部展示完后由调用方从第一轮循环
@@ -323,17 +361,29 @@ export async function fetchWebSuggestionPool(
   const pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent)
   // 主题核心对象优先，确保与主题最直接相关；关键词不限名词
   const head = [coreObject, theme].filter(isValidKeyword)
-  return Array.from(new Set([...head, ...pool])).filter(item => !head.includes(item))
+  const rest = pool.filter(item => !head.includes(item))
+  // 按角度轮转交织：每个轮次都能同时看到物件、动作、情绪、场景与关系类关键词
+  const buckets = groupKeywordsByAngle(rest)
+  const angles: KeywordAngle[] = ['object', 'action', 'mood', 'scene', 'relation']
+  const interleaved: string[] = []
+  let remaining = rest.length
+  while (remaining > 0) {
+    for (const angle of angles) {
+      const item = buckets[angle].shift()
+      if (item) { interleaved.push(item); remaining-- }
+    }
+  }
+  return Array.from(new Set([...head, ...interleaved]))
 }
 
-const SUGGESTION_ROUND_STEP = 8
+const SUGGESTION_ROUND_STEP = 10
 
 export function totalSuggestionRounds(pool: string[]): number {
   if (!pool.length) return 1
   return Math.max(1, Math.ceil(pool.length / SUGGESTION_ROUND_STEP))
 }
 
-// 轮次重叠滑动：每轮展示 16 个、步进 8 个，保证「换一个」始终带来新组合且覆盖全部池
+// 轮次重叠滑动：每轮展示 20 个、步进 10 个，保证「换一个」始终带来新组合且覆盖全部池
 export function getSuggestionRound(pool: string[], roundIndex: number): string[] {
   if (!pool.length) return []
   const rounds = totalSuggestionRounds(pool)

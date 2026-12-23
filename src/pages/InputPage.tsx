@@ -111,7 +111,7 @@ export default function InputPage({ onSuccess }: Props) {
   const suggestionPool = webSuggestionPool
   const suggestionRounds = totalSuggestionRounds(suggestionPool)
   const baseRoundItems = getSuggestionRound(suggestionPool, suggestionRound)
-  const maxSuggestionPicks = Math.min(16, Math.max(6, Math.floor(maxShotsByDuration)))
+  const maxSuggestionPicks = Math.min(20, Math.max(8, Math.floor(maxShotsByDuration)))
   const customAddedThisRoundCount = customAddedThisRound.length
   const roundItems = [...baseRoundItems, ...customAddedThisRound]
   const customSuggestionInvalid = customSuggestion.trim() !== '' && !isValidKeyword(customSuggestion)
@@ -559,7 +559,7 @@ export default function InputPage({ onSuccess }: Props) {
                     ? '正在联网检索与主题相关的关键词...'
                     : suggestionsError
                       ? '联网检索未成功，可直接自行添加关键词（无需联网）'
-                      : `联网检索 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 关键词不限于名词（可为物件、动作、情绪、氛围）· 至少选 1 个，最多 ${maxSuggestionPicks} 个 · 每轮可自行添加最多 ${maxSuggestionPicks} 个（自动选中）`}
+                      : `联网检索 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 多角度扩展（物件/动作/情绪/场景/关系）· 至少选 1 个，最多 ${maxSuggestionPicks} 个 · 每轮可自行添加最多 ${maxSuggestionPicks} 个（自动选中）`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">

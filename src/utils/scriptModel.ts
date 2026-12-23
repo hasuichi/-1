@@ -147,7 +147,7 @@ export function buildModelPrompt(
     ])).slice(0, 30).join('、')}`,
     params.specificContent ? `具体内容要求（优先级仅次于主题，必须逐镜落实）：${params.specificContent}` : '',
     narrativeKeywords.length
-      ? `叙事关键词（动作/情绪/氛围/关系，用于推动剧情、节奏与画面基调，不得当作物件名或人物对白口号）：${narrativeKeywords.join('、')}`
+      ? `叙事关键词（动作/情绪/氛围/关系，不得当作物件名或人物对白口号）：${narrativeKeywords.join('、')}；正确体现方式：动作类化为具体可见行为，情绪/氛围类化为间距、留白、停驻与材质细节而非直接写标签，场景类化为可见空间位置，关系类化为前后镜的距离与呼应变化`
       : '',
     selected.length
       ? `关键词及其叙事作用（无法自然融入者不得强行加入）：${analyzeElementRoles(selected, analysis, params, count)

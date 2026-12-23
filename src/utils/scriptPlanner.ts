@@ -1,7 +1,10 @@
 import type { GenerateParams, ShotSize } from '../types'
 import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematography'
 import { isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
-import { buildThemeSupplementPool, isElementRelevant, isNearDuplicate, splitKeywords } from './suggestions'
+import {
+  buildThemeSupplementPool, classifyKeywordAngle, isElementRelevant, isNearDuplicate, splitKeywords,
+  type KeywordAngle,
+} from './suggestions'
 import {
   analyzeElementRoles,
   auditScriptPlan,
@@ -45,6 +48,7 @@ export interface ScriptBeat {
   goal: string
   consequence: string
   themeBeat: string
+  keywordCue?: string
   variant: number
 }
 
@@ -740,7 +744,65 @@ function validateScriptPlan(
   })
 
   placeSelectedItems(beats, selected, analysis, params)
-  return { ...plan, beats }
+  return { ...plan, beats: applyKeywordCues(beats, selected, analysis, params) }
+}
+
+// 按关键词角度转成具体、可入画、不违反物理与剧本规则的逐镜句段，确保以正确形式体现在剧本中
+function keywordCueClause(
+  term: string,
+  angle: KeywordAngle,
+  beat: ScriptBeat,
+  analysis: ThemeAnalysis,
+  hasCharacter: boolean
+): string {
+  if (SCRIPT_FORBIDDEN.test(term)) return ''
+  const core = analysis.coreObject
+  const focus = beat.focus
+  const salt = beat.index % 3
+  if (angle === 'action') {
+    return hasCharacter
+      ? [`${term}的连续动作在${focus}与${core}之间展开`,
+         `以${term}为线索，${focus}沿${analysis.coreAction}向${core}靠近`,
+         `${term}经过${focus}旁，${core}的位置关系随之改变`][salt]
+      : [`${term}的痕迹留在${focus}与${core}之间`,
+         `以${term}为线索，${focus}与${core}的相对位置出现可辨变化`,
+         `${term}沿${focus}向${core}延伸，留下可见变化`][salt]
+  }
+  if (angle === 'mood') {
+    return [`${term}落实为${focus}与${core}之间的间距与静置状态`,
+            `${focus}与${core}保持可被辨认的${term}式留白与次序`,
+            `${term}体现在${focus}与${core}的排列疏密与停驻时长上`][salt]
+  }
+  if (angle === 'scene') {
+    return [`${term}作为${analysis.setting}的一部分位于${focus}近旁`,
+            `${focus}与${core}在${term}所界定的空间范围内保持位置连贯`,
+            `${term}与${analysis.setting}相接，成为${focus}的明确参照`][salt]
+  }
+  return [
+    `${term}使${focus}与${core}的相对位置形成新的对照`,
+    `${term}之后，${focus}与${core}之间保持清晰的距离变化`,
+    `围绕${term}，${focus}与${core}的呼应关系在${analysis.setting}中落定`,
+  ][salt]
+}
+
+// 物件类关键词已由焦点/陪衬池承接；其余角度逐镜轮转落位，不堆砌、不重复
+function applyKeywordCues(
+  beats: ScriptBeat[],
+  selected: string[],
+  analysis: ThemeAnalysis,
+  params: GenerateParams
+): ScriptBeat[] {
+  const cues = Array.from(new Set(selected.map(s => s.trim()).filter(Boolean)))
+    .map(term => ({ term, angle: classifyKeywordAngle(term) }))
+    .filter(c => c.angle !== 'object' && !SCRIPT_FORBIDDEN.test(c.term))
+  if (!cues.length) return beats
+  const hasCharacter = params.hasCharacter ?? true
+  return beats.map((beat, i) => {
+    const cue = cues[i % cues.length]
+    const clause = keywordCueClause(cue.term, cue.angle, beat, analysis, hasCharacter)
+    if (!clause || beat.effect.includes(cue.term) || beat.keywordCue?.includes(cue.term)) return beat
+    return { ...beat, keywordCue: clause }
+  })
 }
 
 // 必现事物按镜头顺序分散落位，避开相邻镜同焦点；整镜重写以保证动作与物件属性一致
@@ -942,6 +1004,7 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
   const prioritized = [
     { text: beat.action, priority: 0 },
     { text: beat.effect, priority: 1 },
+    { text: beat.keywordCue || '', priority: 1 },
     { text: frame ? fillVisual(frame, safeBeat) : neutralFrame(shotSize, safeBeat), priority: 2 },
     ...(needsTheme && beat.themeBeat ? [{ text: beat.themeBeat, priority: 3 }] : []),
     ...((beat.duration || 4) >= 6
