@@ -72,18 +72,27 @@ const SEARCH_SUFFIX_NOISE =
 const CONCEPT_QUESTION = (s: string) =>
   /^(什么人|什么时候|为什么|怎么|如何|谁|哪些|哪里|哪个|什么)/.test(s)
 const WORK_TITLE = /《[^》]+》|节目/
+// 用户概念网络中明确收录的单字语义词（水、茶、嘴、牙、壶、井、鱼、干、渴、喝等）
+const SINGLE_CONCEPT = /^(水|茶|嘴|牙|壶|井|鱼|干|渴|吃|喝|饮|舔|吐|噎)$/
 
-export function isValidKeyword(text: string): boolean {
+export function isValidKeyword(text: string, allowSingle = false): boolean {
   const s = cleanTitle(text)
-  if (s.length < 2 || s.length > 22) return false
+  if (s.length < (allowSingle || SINGLE_CONCEPT.test(s) ? 1 : 2) || s.length > 22) return false
   if (HARD_NOISE.test(s)) return false
-  const isConceptTerm = (CONCEPT_QUESTION(s) && s.length >= 4 && !/^(是什么|为什么|怎么样|怎么办|好不好|有哪些|在哪看)$/.test(s)) ||
+  const isConceptTerm = (CONCEPT_QUESTION(s) && s.length >= 3 && !/^(是什么|为什么|怎么样|怎么办|好不好|有哪些|在哪看|怎么)$/.test(s)) ||
     WORK_TITLE.test(s) ||
     /(的来历|的种类|的形状|的味道|的样子|的历史|的故事|的文化|的由来|的做法|的讲究|的含义|代表什么|像什么|的好处|的难度|如何传承|在.*的境遇|适合弹|风土人情|经典文学)/.test(s)
   if (!isConceptTerm && SEARCH_SUFFIX_NOISE.test(s)) return false
   if (/^\d+$/.test(s)) return false
   return /[\u4e00-\u9fa5A-Za-z]/.test(s)
 }
+
+// 行为与生理概念词：单字与抽象词不能被 isConcreteNoun 判定，须按语义角度落位
+const DRINK_OBJECT = /^(水|茶|壶|井|鱼|热水|奶茶|河水|海水|含水量|杯子|瓶子)$/
+const DRINK_ACTION =
+  /^(吃|喝|饮|舔|吐|噎|不喝|你喝|我喝|正在喝|豪饮|喝酒|喝汤|打水|泡茶|端水|倒水|drink)$/i
+const DRINK_CONCEPT =
+  /^(动作|健康|生命|本能|能量|营养|干|渴|饥渴|嘴|舌头|牙|食道|消化系统|怎么喝|喝什么好|为什么喝)$/
 
 // 关键词角度：物件/动作/情绪/场景/关系，决定它在剧本中的正确呈现形式
 export type KeywordAngle = 'object' | 'action' | 'mood' | 'scene' | 'relation' | 'concept'
@@ -109,14 +118,19 @@ const CONCEPT_DIM_ANGLE: Record<ConceptDimension, KeywordAngle> = {
   '技艺与技法': 'concept', '发声与机理': 'concept', '感官意象与典故': 'concept',
   '学习门槛与适合人群': 'concept', '传承与现代境遇': 'concept', '议题与提问': 'concept',
   '上位艺术类别': 'concept', '同类技艺与近邻': 'concept',
+  '身体器官与机能': 'concept', '生理需求与本能': 'concept', '外文与别称': 'concept',
   '身心价值与审美': 'mood', '市井性格': 'mood', '特征': 'mood',
   '饮食与物产': 'object', '同类': 'object', '包含什么': 'object', '由什么组成': 'object',
+  '盛装器具': 'object', '饮水来源': 'object',
   '在哪里': 'scene', '地理与地标': 'scene', '机构与场所': 'scene',
-  '有什么经历': 'action', '与什么绑定': 'relation',
+  '有什么经历': 'action', '与什么绑定': 'relation', '饮用方式': 'action', '行为风险与反应': 'action',
 }
 
 export function classifyKeywordAngle(term: string): KeywordAngle {
   const s = term.trim()
+  if (DRINK_CONCEPT.test(s)) return 'concept'
+  if (DRINK_ACTION.test(s)) return 'action'
+  if (DRINK_OBJECT.test(s)) return 'object'
   if (CONCEPT_PHRASE.test(s)) return 'concept'
   if (RELATION_WORD.test(s)) return 'relation'
   if (MOOD_WORD.test(s)) return 'mood'
@@ -205,7 +219,7 @@ export function keywordRelevance(
 // 从联网搜索结果中提取与主题相关的关键词（不限名词），按相关度排序并去重
 // 词性/句法边界校验：杜绝「照书架」「的旧书」「旧书店道具」「翻书声怎么」等残缺或噪声词
 const BROKEN_BOUNDARY =
-  /^(的|了|着|过|在|和|与|或|及|并|而|且|把|被|让|从|向|往|给|对|将|正|又|再|很|更|最)|(的|了|着|过|在|和|与|或|及|并|而|且|把|被|让|从|向|往|给|对|将)$/
+  /^(的|了|着|过|在|和|与|或|及|并|而|且|把|被|让|从|向|往|给|对|将|正(?!在)|又|再|很|更|最)|(的|了|着|过|在|和|与|或|及|并|而|且|把|被|让|从|向|往|给|对|将)$/
 const VERB_OBJECT_FRAGMENT = /^(照|映|铺|落|送|推|带|握|摆|放|拿|取|看|听|写|翻|擦|开|关|走|进|出|到|站|坐|停)[^，。；、]{0,2}(书|桌|门|窗|地|墙|灯|箱|椅|台)$/
 const SCENE_TAIL = /(空间|场景|角落|街|巷|屋|室|场|站|边|旁|处|里|中|上|下|口|道|路|面|台|铺|店|园|院|楼|层)$/
 
@@ -227,12 +241,12 @@ export function validateKeyword(
   network?: ConceptNetwork | null
 ): KeywordValidity {
   const term = cleanTitle(raw)
-  if (!isValidKeyword(term)) return { valid: false, angle: 'object', score: -1, reason: '格式或噪声' }
-  if (BROKEN_BOUNDARY.test(term) || VERB_OBJECT_FRAGMENT.test(term)) {
-    return { valid: false, angle: 'object', score: -1, reason: '词性残缺' }
-  }
   const conceptScore = conceptRelevance(term, network)
   const inNetwork = conceptScore >= 9
+  if (!isValidKeyword(term, inNetwork)) return { valid: false, angle: 'object', score: -1, reason: '格式或噪声' }
+  if (!inNetwork && (BROKEN_BOUNDARY.test(term) || VERB_OBJECT_FRAGMENT.test(term))) {
+    return { valid: false, angle: 'object', score: -1, reason: '词性残缺' }
+  }
   const exactDim = conceptScore >= 12 ? conceptDimensionOf(term, network) : null
   // 概念网络精确命中时以所属维度决定剧本呈现角度，保证作品名、人物名、议题问句、审美词正确落位
   const angle: KeywordAngle = exactDim ? CONCEPT_DIM_ANGLE[exactDim] : classifyKeywordAngle(term)
@@ -251,7 +265,8 @@ export function validateKeyword(
   if (conceptScore < 4 && literalScore < 4) {
     return { valid: false, angle, score, reason: '不在概念语义网络中' }
   }
-  if (angle === 'object' && !isConcreteNoun(term)) {
+  // 概念网络精确收录的具象物件（水、茶、杯子、瓶子、壶、井、鱼、含水量等）不受 isConcreteNoun 字数限制
+  if (angle === 'object' && !inNetwork && !isConcreteNoun(term)) {
     return { valid: false, angle, score, reason: '非具象物件' }
   }
   if (angle === 'concept') return { valid: true, angle, score }

@@ -303,6 +303,25 @@ export function keywordUsage(
     ][salt]
   }
   if (angle === 'action') {
+    // 饮用与进食类动作：化为杯沿、唇边、水纹与喉间细节，不套用「被挪动」的物件句式
+    if (/^(吃|喝|饮|舔|吐|噎|不喝|你喝|我喝|正在喝|豪饮|喝酒|喝汤|打水|泡茶|端水|倒水|drink)$/i.test(term)) {
+      if (/打水|泡茶|端水|倒水/.test(term)) {
+        return hasCharacter
+          ? [`${term}时，${focus}沿着${supporting}边沿慢慢倾侧，水面晃出一道细纹`,
+             `${term}之后，杯口停回${focus}旁，桌面上多了一圈淡淡的水痕`,
+             `${term}的动作停在半途，${focus}与${supporting}之间留着一线未落的水光`][salt]
+          : [`${term}过后，${focus}旁的水纹一圈圈散开，${supporting}的倒影轻轻晃动`,
+             `水面沿${focus}边缘缓缓铺平，${term}留下的细痕还没干`,
+             `${term}带起的一点水光贴在${focus}上，与${supporting}隔着一线安静`][salt]
+      }
+      return hasCharacter
+        ? [`杯沿贴近唇边，${term}的动作停在半途，${focus}旁的水面轻轻晃了一下`,
+           `${term}之后，唇上留着一点水光，${focus}与${supporting}之间换了朝向`,
+           `${term}刚过，喉间轻轻一动，${focus}沿上还挂着一滴未落的水`][salt]
+        : [`水面在${focus}旁晃出一道细纹，一圈水痕慢慢沿杯壁退回原处`,
+           `${term}留下的湿痕沿着${focus}延开，${supporting}的倒影随之轻轻一歪`,
+           `${term}经过处，${focus}旁的水光收住，只剩一线未干的痕迹`][salt]
+    }
     return hasCharacter
       ? [`${term}的时候，${focus}被${verb}，动作停在半途`,
          `${term}之后，${focus}与${supporting}之间换了位置`,
@@ -323,6 +342,23 @@ export function keywordUsage(
   if (angle === 'concept') {
     // 概念词不是物件：化为可见物证、书页字样、旧地图、陈列、举止或纸面提问，绝不当作道具摆放
     const display = term.replace(/[《》【】]/g, '')
+    // 身体器官与生理需求：化为唇边水光、喉间动作、干痕与并排吃食，绝不当作可搬动物件
+    if (/^(嘴|舌头|牙|食道|消化系统|健康|生命|本能|能量|营养|干|渴|饥渴|动作)$/.test(term)) {
+      if (/^(嘴|舌头|牙|食道|消化系统)$/.test(term)) {
+        return [
+          `杯沿停在唇边，唇上留着一圈未干的水痕，${focus}静在近旁`,
+          `喉间轻轻一动，${focus}沿上的水痕慢慢收窄，${supporting}的倒影跟着一晃`,
+          `舌尖抵过齿列，杯口的水面微颤，${focus}与${supporting}之间只隔着一线湿痕`,
+        ][salt]
+      }
+      if (/^(干|渴|饥渴)$/.test(term)) {
+        return `${focus}旁留着一小片干痕，壶嘴在杯口停了一瞬，水面轻轻晃了一下`
+      }
+      if (/^(能量|营养|健康|生命|本能)$/.test(term)) {
+        return `桌上并排放着一杯温水与一小碟吃食，${focus}停在两者之间，水汽贴着杯沿慢慢散开`
+      }
+      return `抬手取水的一瞬被收进画面，${focus}与${supporting}之间只留下一道极轻的动作余痕`
+    }
     // 人物、作家、经典文学、节目与衍生作品：落在书脊、节目单、旧海报等纸面物证上
     if (/《[^》]+》|节目|老舍|作家|经典文学|琴师|我与地坛|故宫来了/.test(term)) {
       return [
