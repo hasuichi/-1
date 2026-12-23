@@ -151,7 +151,7 @@ export default function StoryboardPage({
           seed: cur.globalVisual.seed,
           no: shot.no,
           theme: cur.meta.theme,
-        })
+        }, cur.globalVisual)
 
         if (res.ok && res.imageUrl) {
           const ok = await preloadImage(res.imageUrl)
@@ -248,7 +248,13 @@ export default function StoryboardPage({
                 prompt: buildPrompt(
                   { brief: s.brief, shotSize: s.shotSize, cameraMove: s.cameraMove, description: s.description, lighting: s.lighting },
                   globalVisual,
-                  cur.meta.aspectRatio
+                  cur.meta.aspectRatio,
+                  {
+                    theme: cur.meta.theme,
+                    specificContent: cur.meta.specificContent,
+                    mood: cur.meta.mood,
+                    selectedSuggestions: cur.meta.selectedSuggestions,
+                  }
                 ),
               }
             : s
@@ -386,7 +392,7 @@ export default function StoryboardPage({
           <span className="rounded-full bg-black/25 px-2.5 py-1">{meta.style}</span>
           <span className="rounded-full bg-black/25 px-2.5 py-1">{meta.mood || '未设情绪'}</span>
           <span className="rounded-full bg-black/25 px-2.5 py-1">
-            {meta.qualityTier === 'deep' ? `深度打磨 ${meta.qualityMinutes} 分钟档` : '标准质量'}
+            {meta.qualityTier === 'deep' ? `深度打磨 ${meta.qualityMinutes} 分钟档` : '标准质量 · 30 分钟打磨档'}
           </span>
         </div>
         {meta.searchContext && (

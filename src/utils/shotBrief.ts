@@ -297,7 +297,11 @@ export function syncShotVisuals(
     shotSize,
     cameraMove,
     lighting,
-    prompt: buildPrompt({ brief, description, shotSize, cameraMove, lighting }, gv, aspectRatio),
+    prompt: buildPrompt({ brief, description, shotSize, cameraMove, lighting }, gv, aspectRatio, {
+      theme: ctx.theme,
+      specificContent: ctx.specificContent,
+      mood: ctx.mood,
+    }),
     promptSuggestion: buildPromptSuggestion(brief, shotSize, cameraMove, lighting, description),
   }
 }

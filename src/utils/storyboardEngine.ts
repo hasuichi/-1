@@ -6,7 +6,7 @@ import type {
   ShotSize,
   Storyboard,
 } from '../types'
-import { buildPrompt } from './prompt'
+import { buildPrompt, promptRelevanceScore, type PromptContext } from './prompt'
 import { alignDurations } from './durationAlign'
 import { distributeDuration, MIN_SHOT_DURATION } from './durationDistribute'
 import { resolveStyleProfile, type StyleProfile } from './styleProfiles'
@@ -405,7 +405,12 @@ export function createDraftStoryboard(
       audio: composeAudio(editing, analysis, arc, category, beat.focus || analysis.coreObject, i),
       dialogue,
       editingTip: formatEditingEffect(editing),
-      prompt: buildPrompt(shotBase, gv, aspectRatio),
+      prompt: buildPrompt(shotBase, gv, aspectRatio, {
+        theme,
+        specificContent,
+        mood,
+        selectedSuggestions: selected,
+      }),
       promptSuggestion: buildPromptSuggestion(brief, shotSize, cameraMove, lighting, description),
       imageUrl: '',
       imageStatus: 'idle',
@@ -459,6 +464,12 @@ export function refineStoryboard(
 ): Storyboard {
   const profile = resolveStyleProfile(sb.meta.style, sb.meta.customStyle)
   const category = resolveVideoCategory(sb.meta.videoCategory)
+  const promptContext: PromptContext = {
+    theme: sb.meta.theme,
+    specificContent: sb.meta.specificContent,
+    mood: sb.meta.mood,
+    selectedSuggestions: sb.meta.selectedSuggestions,
+  }
   const recentSizes: ShotSize[] = []
   const usedLightNotes = new Set<string>()
   let prevMove: CameraMove | undefined
@@ -533,6 +544,15 @@ export function refineStoryboard(
     if (pass >= 7) {
       description = description.replace(/，。/g, '。').replace(/；；+/g, '；')
     }
+    if (pass >= 9) {
+      // 高轮次文学精修：消除机械套话，让画面描述更有呼吸感
+      description = description
+        .replace(/间距清楚/g, '隔着一段安静距离')
+        .replace(/位置明确/g, '停在原处')
+        .replace(/边角与接缝/g, '磨圆的边角')
+        .replace(/清晰可辨/g, '隐隐可辨')
+        .replace(/，。/g, '。')
+    }
     if (visualRebuilt) {
       brief = beat ? buildShotBrief(beat, sb.meta.hasCharacter) : deriveBriefFromVisual(description, sb.meta.hasCharacter)
       const visual = `${brief}；${description}`
@@ -553,11 +573,19 @@ export function refineStoryboard(
       promptSuggestion: pass >= 2
         ? buildPromptSuggestion(brief, shotSize, cameraMove, lighting, description)
         : s.promptSuggestion,
-      prompt: buildPrompt(
-        { brief, shotSize, cameraMove, description, lighting },
-        sb.globalVisual,
-        sb.meta.aspectRatio
-      ),
+      prompt: (() => {
+        const built = buildPrompt(
+          { brief, shotSize, cameraMove, description, lighting },
+          sb.globalVisual,
+          sb.meta.aspectRatio,
+          promptContext
+        )
+        if (pass >= 10 && promptRelevanceScore(built, brief, promptContext) < 4) {
+          const anchor = sb.meta.specificContent.slice(0, 18) || analysis.coreObject || sb.meta.theme.slice(0, 18)
+          return `单帧静止画面：${anchor}；${built}`.slice(0, 480)
+        }
+        return built
+      })(),
     }
   })
 
@@ -576,6 +604,12 @@ function deduplicateDescriptions(sb: Storyboard, analysis: ThemeAnalysis, script
   const usedLightNotes = new Set<string>()
   const profile = resolveStyleProfile(sb.meta.style, sb.meta.customStyle)
   const category = resolveVideoCategory(sb.meta.videoCategory)
+  const promptContext: PromptContext = {
+    theme: sb.meta.theme,
+    specificContent: sb.meta.specificContent,
+    mood: sb.meta.mood,
+    selectedSuggestions: sb.meta.selectedSuggestions,
+  }
   const maxSimilarity = (text: string) =>
     accepted.length ? Math.max(...accepted.map(prev => visualSimilarity(prev, text))) : 0
 
@@ -654,7 +688,8 @@ function deduplicateDescriptions(sb: Storyboard, analysis: ThemeAnalysis, script
       prompt: buildPrompt(
         { brief, shotSize, cameraMove, description, lighting },
         sb.globalVisual,
-        sb.meta.aspectRatio
+        sb.meta.aspectRatio,
+        promptContext
       ),
     }
   })

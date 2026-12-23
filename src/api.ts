@@ -4,7 +4,7 @@ import type {
   GenerationProgress,
   Storyboard,
 } from './types'
-import { RATIO_SIZE } from './utils/prompt'
+import { generateImageUrl, type ImageEngineConfig } from './utils/imageGenerator'
 import { alignDurations } from './utils/durationAlign'
 import { distributeDuration } from './utils/durationDistribute'
 import {
@@ -28,9 +28,15 @@ export const IMAGE_COOLDOWN_MS = 3000               // 出图冷却时间（毫�
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
+// 标准质量 = 原「深度打磨 30 分钟」档（15 轮）；深度打磨上限提升至 120 分钟（60 轮）
+export const STANDARD_QUALITY_MINUTES = 30
+export const MAX_DEEP_QUALITY_MINUTES = 120
+export const STANDARD_QUALITY_PASSES = 15
+
 function qualityPasses(params: GenerateParams): number {
-  if (params.qualityTier !== 'deep') return 3
-  return Math.max(4, Math.min(12, Math.ceil((params.qualityMinutes || 8) / 2)))
+  if (params.qualityTier !== 'deep') return STANDARD_QUALITY_PASSES
+  const minutes = Math.max(STANDARD_QUALITY_MINUTES, Math.min(MAX_DEEP_QUALITY_MINUTES, params.qualityMinutes || 45))
+  return Math.max(STANDARD_QUALITY_PASSES + 3, Math.min(MAX_DEEP_QUALITY_MINUTES / 2, Math.ceil(minutes / 2)))
 }
 
 async function generateWithQuality(
@@ -116,10 +122,10 @@ async function generateWithQuality(
   const passes = qualityPasses(params)
   for (let pass = 1; pass <= passes; pass++) {
     const label = params.qualityTier === 'deep'
-      ? `深度打磨第 ${pass}/${passes} 轮（${params.qualityMinutes || 8} 分钟质量档）`
-      : `质量优化第 ${pass}/${passes} 轮`
+      ? `深度打磨第 ${pass}/${passes} 轮（${params.qualityMinutes || 45} 分钟质量档）`
+      : `标准质量 · 30 分钟打磨档 第 ${pass}/${passes} 轮`
     report(label, 58 + Math.round((pass / passes) * 36))
-    await sleep(params.qualityTier === 'deep' ? 900 : 420)
+    await sleep(params.qualityTier === 'deep' ? 720 : 600)
     sb = refineStoryboard(sb, pass, analysis, scriptPlan)
   }
 
@@ -176,6 +182,8 @@ export interface GenerateImageParams {
   seed: number
   no: string
   theme: string
+  negativePrompt?: string
+  imageEngine?: ImageEngineConfig
 }
 
 export interface ImageResult {
@@ -183,16 +191,13 @@ export interface ImageResult {
   imageUrl?: string
   code?: string
   error?: string
+  engine?: string
 }
 
-export async function generateShotImage(params: GenerateImageParams): Promise<ImageResult> {
+export async function generateShotImage(params: GenerateImageParams, gv?: import('./types').GlobalVisual): Promise<ImageResult> {
   if (IMAGE_PROVIDER === 'pollinations') {
-    const { width, height } = RATIO_SIZE[params.aspectRatio]
-    // 保留完整构图与画面约束，仅限制在 Pollinations 可稳定承载的 URL 长度内
-    const prompt = params.prompt.slice(0, 900)
-    const seed = (params.seed || 1) + (Number(params.no) || 0) * 13
-    const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`
-    return { ok: true, imageUrl }
+    if (!gv) return { ok: false, error: '缺少全局视觉设定，无法生成负向提示词' }
+    return generateImageUrl(params, gv, params.imageEngine)
   }
 
   try {

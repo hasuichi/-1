@@ -28,6 +28,11 @@ npm run preview
 
 `vite.config.ts` 已设置 `base: './'`，构建产物可直接部署在根域名、GitHub Pages 子路径或任意静态托管服务（Vercel、Netlify、Cloudflare Pages 等）。
 
+## 出图引擎与质量档位
+
+- **出图引擎**：在输入页「出图引擎」中可切换免费 FLUX（免 Key）、Pollinations 高清模型（Z-Image / FLUX.1.1 Pro）或任意 OpenAI 兼容 `/images/generations` 接口；正向提示词与 `negative_prompt` 分离传递，高清接口出错自动回退免费 FLUX。配置保存在浏览器本地。
+- **质量档位**：标准质量已对齐原「深度打磨 30 分钟」档（15 轮精修）；深度打磨支持 30–120 分钟（最多 60 轮）。
+
 ## 主要目录
 
 - `src/pages/`：输入页与分镜结果页

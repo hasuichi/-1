@@ -10,6 +10,10 @@ import {
 } from '../utils/suggestions'
 import { analyzeThemeDetailed } from '../utils/cinematography'
 import { DEFAULT_SCRIPT_MODEL, loadScriptModelConfig, saveScriptModelConfig } from '../utils/scriptModel'
+import {
+  DEFAULT_IMAGE_ENGINE, IMAGE_MODEL_PRESETS, loadImageEngineConfig, saveImageEngineConfig,
+  type ImageEngineConfig, type ImageEngineProvider,
+} from '../utils/imageGenerator'
 import SearchModal from '../components/SearchModal'
 import { useToast } from '../components/Toast'
 
@@ -66,7 +70,9 @@ export default function InputPage({ onSuccess }: Props) {
   const [autoSearch, setAutoSearch] = useState(true)
   const [defaultNarration, setDefaultNarration] = useState(true)
   const [qualityTier, setQualityTier] = useState<QualityTier>('standard')
-  const [qualityMinutes, setQualityMinutes] = useState('8')
+  const [qualityMinutes, setQualityMinutes] = useState('45')
+  const [imageEngine, setImageEngine] = useState<ImageEngineConfig>(() => loadImageEngineConfig())
+  const [imageEngineOpen, setImageEngineOpen] = useState(false)
   const [progress, setProgress] = useState<GenerationProgress | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -95,9 +101,17 @@ export default function InputPage({ onSuccess }: Props) {
     })
   }
 
+  const updateImageEngine = (patch: Partial<ImageEngineConfig>) => {
+    setImageEngine(prev => {
+      const next = { ...prev, ...patch }
+      saveImageEngineConfig(next)
+      return next
+    })
+  }
+
   const deepMinutesInvalid =
     qualityTier === 'deep' &&
-    (!/^\d+$/.test(qualityMinutes.trim()) || Number(qualityMinutes) < 6 || Number(qualityMinutes) > 30)
+    (!/^\d+$/.test(qualityMinutes.trim()) || Number(qualityMinutes) < 30 || Number(qualityMinutes) > 120)
 
   const customDurationInvalid =
     durationPreset === 'custom' &&
@@ -300,7 +314,7 @@ export default function InputPage({ onSuccess }: Props) {
     }
 
     if (qualityTier === 'deep' && deepMinutesInvalid) {
-      setError('深度打磨时长需为 6–30 分钟的整数')
+      setError('深度打磨时长需为 30–120 分钟的整数')
       return
     }
 
@@ -336,7 +350,7 @@ export default function InputPage({ onSuccess }: Props) {
       autoSearch,
       defaultNarration,
       qualityTier,
-      qualityMinutes: qualityTier === 'deep' ? Number(qualityMinutes) : 3,
+      qualityMinutes: qualityTier === 'deep' ? Number(qualityMinutes) : 30,
       scriptModel: scriptModelConfig,
     }
 
@@ -358,7 +372,7 @@ export default function InputPage({ onSuccess }: Props) {
       <header className="mb-8">
         <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 border border-primary/30 px-3 py-1 text-xs text-blue-200 mb-4">
           <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-          AI 分镜脚本工坊 · Pollinations 免费出图
+          AI 分镜脚本工坊 · 多引擎精准出图
         </div>
         <h1 className="text-3xl sm:text-4xl font-bold tracking-tight bg-gradient-to-r from-primary to-primary-2 bg-clip-text text-transparent">
           从一句话，到完整分镜
@@ -955,34 +969,34 @@ export default function InputPage({ onSuccess }: Props) {
           </label>
 
           <div className="pt-1">
-            <span className="block text-xs text-muted mb-2">生成质量档位（以时间与多轮打磨换质量）</span>
+            <span className="block text-xs text-muted mb-2">生成质量档位（以多轮打磨换质量）</span>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setQualityTier('standard')}
                 className={`px-3.5 py-2 rounded-full text-xs sm:text-sm transition-all ${pillClass(qualityTier === 'standard')}`}
               >
-                标准质量 · ≤5 分钟
+                标准质量 · 30 分钟打磨档
               </button>
               <button
                 type="button"
                 onClick={() => setQualityTier('deep')}
                 className={`px-3.5 py-2 rounded-full text-xs sm:text-sm transition-all ${pillClass(qualityTier === 'deep')}`}
               >
-                ✦ 深度打磨 · 自选 &gt;5 分钟
+                ✦ 深度打磨 · 30–120 分钟
               </button>
             </div>
 
             {qualityTier === 'standard' && (
               <p className="mt-2 text-[11px] text-muted leading-relaxed">
-                优先保障脚本质量，自动联网检索 + 多轮措辞与逻辑打磨，控制在 5 分钟内完成。
+                已按原「深度打磨 30 分钟」质量档执行 15 轮联网检索、剧本核验与逐镜文学精修。
               </p>
             )}
 
             {qualityTier === 'deep' && (
               <div className="mt-3 space-y-2">
                 <div className="flex flex-wrap gap-1.5">
-                  {[8, 12, 20, 30].map(m => (
+                  {[30, 45, 60, 90, 120].map(m => (
                     <button
                       key={m}
                       type="button"
@@ -997,17 +1011,113 @@ export default function InputPage({ onSuccess }: Props) {
                   <span>自定义时长</span>
                   <input
                     type="number"
-                    min={6}
-                    max={30}
+                    min={30}
+                    max={120}
                     value={qualityMinutes}
                     onChange={e => setQualityMinutes(e.target.value)}
                     className="w-20 rounded-lg bg-bg/80 border border-border px-2 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
                   />
-                  <span>分钟（6–30，超时长档执行更多轮检索与精修）</span>
+                  <span>分钟（30–120，时长越长执行越多轮镜头去重、措辞与提示词相关度精修）</span>
                 </div>
                 {deepMinutesInvalid && (
-                  <div className="text-xs text-red-400">深度打磨时长需为 6–30 分钟的整数</div>
+                  <div className="text-xs text-red-400">深度打磨时长需为 30–120 分钟的整数</div>
                 )}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-primary/25 bg-primary/[0.04] p-3 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <label className="flex items-start gap-2.5">
+                <span className="text-xs text-slate-200 leading-relaxed">
+                  <span className="font-semibold">出图引擎（图像生成器）</span>
+                  <span className="block text-muted mt-0.5">
+                    正向提示词与负向约束分离；可切换 Z-Image / FLUX.1.1 Pro 等高精度模型，失败自动回退免费 FLUX
+                  </span>
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setImageEngineOpen(v => !v)}
+                className="shrink-0 text-[11px] text-primary hover:text-primary-2"
+              >
+                {imageEngineOpen ? '收起' : '配置'}
+              </button>
+            </div>
+            {imageEngineOpen && (
+              <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap gap-1.5">
+                  {IMAGE_MODEL_PRESETS.map(preset => {
+                    const active = imageEngine.provider === preset.provider && imageEngine.model === preset.model
+                    return (
+                      <button
+                        key={`${preset.provider}:${preset.model}`}
+                        type="button"
+                        onClick={() => updateImageEngine({ provider: preset.provider as ImageEngineProvider, model: preset.model })}
+                        className={`px-2.5 py-1.5 rounded-full text-[11px] transition-all ${pillClass(active)}`}
+                        title={preset.desc}
+                      >
+                        {preset.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="text-[11px] text-muted leading-relaxed">
+                  {IMAGE_MODEL_PRESETS.find(p => p.provider === imageEngine.provider && p.model === imageEngine.model)?.desc
+                    || '自定义模型：按所选协议直接调用'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="block text-[11px] text-muted">
+                    引擎类型
+                    <select
+                      value={imageEngine.provider}
+                      onChange={e => {
+                        const provider = e.target.value as ImageEngineProvider
+                        const preset = IMAGE_MODEL_PRESETS.find(p => p.provider === provider)
+                        updateImageEngine({ provider, model: preset?.model || imageEngine.model })
+                      }}
+                      className="mt-1 w-full rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-primary/60"
+                    >
+                      <option value="pollinations">Pollinations 免费 FLUX（免 Key）</option>
+                      <option value="pollinations-pro">Pollinations 高清模型（需 Key）</option>
+                      <option value="openai-compatible">OpenAI 兼容图像接口（需 Key）</option>
+                    </select>
+                  </label>
+                  <label className="block text-[11px] text-muted">
+                    模型名称
+                    <input
+                      type="text"
+                      value={imageEngine.model}
+                      onChange={e => updateImageEngine({ model: e.target.value })}
+                      placeholder={DEFAULT_IMAGE_ENGINE.model}
+                      className="mt-1 w-full rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-xs text-white placeholder:text-muted/50 focus:outline-none focus:border-primary/60"
+                    />
+                  </label>
+                  {imageEngine.provider === 'openai-compatible' && (
+                    <label className="block text-[11px] text-muted sm:col-span-2">
+                      接口地址（兼容 /images/generations）
+                      <input
+                        type="text"
+                        value={imageEngine.baseUrl}
+                        onChange={e => updateImageEngine({ baseUrl: e.target.value })}
+                        placeholder={DEFAULT_IMAGE_ENGINE.baseUrl}
+                        className="mt-1 w-full rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-xs text-white placeholder:text-muted/50 focus:outline-none focus:border-primary/60"
+                      />
+                    </label>
+                  )}
+                  {imageEngine.provider !== 'pollinations' && (
+                    <label className="block text-[11px] text-muted sm:col-span-2">
+                      API Key（仅保存在本地浏览器，高清接口出错自动回退免费 FLUX）
+                      <input
+                        type="password"
+                        value={imageEngine.apiKey}
+                        onChange={e => updateImageEngine({ apiKey: e.target.value })}
+                        placeholder="sk-..."
+                        className="mt-1 w-full rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-xs text-white placeholder:text-muted/50 focus:outline-none focus:border-primary/60"
+                      />
+                    </label>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1039,7 +1149,7 @@ export default function InputPage({ onSuccess }: Props) {
           disabled={submitting}
           className="w-full btn-gradient rounded-xl py-3.5 text-sm sm:text-base shadow-lg shadow-primary/20 hover:opacity-90 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed transition-all"
         >
-          {submitting ? '正在创作分镜脚本...' : qualityTier === 'deep' ? `深度打磨生成（${qualityMinutes || '8'} 分钟质量档）` : '生成分镜脚本'}
+          {submitting ? '正在创作分镜脚本...' : qualityTier === 'deep' ? `深度打磨生成（${qualityMinutes || '45'} 分钟质量档）` : '生成分镜脚本（30 分钟打磨档）'}
         </button>
       </form>
 
