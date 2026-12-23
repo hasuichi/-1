@@ -281,18 +281,20 @@ export function createDraftStoryboard(
   const pool = suggestionPool && suggestionPool.length ? suggestionPool : [analysis.coreObject]
   const baseElements = [analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...analysis.props]
   const neededExtras = Math.min(24, Math.max(0, (enrichSuggestions ? Math.ceil(count * 1.25) : count) - new Set(baseElements).size))
-  const associated = buildAssociatedElements(analysis, hasCharacter, neededExtras, seed)
+  const retrievedKeywords = Array.from(new Set([...pool, ...selected]))
+  const associated = buildAssociatedElements(analysis, hasCharacter, neededExtras, seed, retrievedKeywords, baseElements)
   const extras = extraItems.length
     ? extraItems
     : getRelatedExtras(
-      Array.from(new Set([...buildThemeSupplementPool(theme, analysis, hasCharacter), ...pool, ...analysis.props, ...associated])),
+      Array.from(new Set([...buildThemeSupplementPool(theme, analysis, hasCharacter), ...analysis.props, ...associated])),
       baseElements,
       neededExtras,
       seed,
       analysis.specificItems,
       analysis,
       hasCharacter,
-      associated
+      associated,
+      retrievedKeywords
     )
   // 元素去重：剔除字面高度重叠的近义物件，避免「旧书箱 / 旧书箱盖」反复出镜
   const featuredItems: string[] = []
@@ -601,7 +603,7 @@ function deduplicateDescriptions(sb: Storyboard, analysis: ThemeAnalysis, script
     let shotSize = sliceSizeForVisual(s.shotSize, `${brief}；${description}`, arc, profile, category)
     description = sanitizeVisualDescription(description, {
       shotSize,
-      focus: beat?.focus || analysis.coreObject || '旧木箱',
+      focus: beat?.focus || analysis.coreObject || analysis.props[0] || analysis.subject.slice(0, 6),
       supporting: beat?.supporting || analysis.props[1] || '金属栏杆',
       hasCharacter: sb.meta.hasCharacter,
     })

@@ -728,7 +728,7 @@ function validateScriptPlan(
   plan.beats.forEach((beat, i) => {
     let next = beat
     if (!next.focus || !isConcreteNoun(next.focus) || (!hasCharacter && PERSON_TRACE_PATTERN.test(next.focus))) {
-      next = { ...next, focus: analysis.coreObject || '旧木箱' }
+      next = { ...next, focus: analysis.coreObject || analysis.props[0] || analysis.subject.slice(0, 6) }
     }
     if (!isConcreteNoun(next.supporting) || next.supporting === next.focus || (!hasCharacter && PERSON_TRACE_PATTERN.test(next.supporting))) {
       const alt = analysis.props.find(p => isConcreteNoun(p) && p !== next.focus && (hasCharacter || !PERSON_TRACE_PATTERN.test(p)))
@@ -748,6 +748,7 @@ function validateScriptPlan(
 }
 
 // 按关键词角度转成具体、可入画、不违反物理与剧本规则的逐镜句段，确保以正确形式体现在剧本中
+// 情绪/氛围类一律转为间距、留白、停驻与疏密等可见细节，不直接写「感到…」或抽象标签
 function keywordCueClause(
   term: string,
   angle: KeywordAngle,
@@ -759,33 +760,42 @@ function keywordCueClause(
   const core = analysis.coreObject
   const focus = beat.focus
   const salt = beat.index % 3
+  const concise = beat.duration <= 3
   if (angle === 'action') {
+    if (concise) return `${term}的痕迹落在${focus}旁`
     return hasCharacter
-      ? [`${term}的连续动作在${focus}与${core}之间展开`,
+      ? [`${term}的动作在${focus}与${core}之间展开，${focus}的位置随之改变`,
          `以${term}为线索，${focus}沿${analysis.coreAction}向${core}靠近`,
-         `${term}经过${focus}旁，${core}的位置关系随之改变`][salt]
-      : [`${term}的痕迹留在${focus}与${core}之间`,
+         `${term}经过${focus}旁，${focus}与${core}的间距出现可辨变化`][salt]
+      : [`${term}留下的痕迹落在${focus}与${core}之间`,
          `以${term}为线索，${focus}与${core}的相对位置出现可辨变化`,
          `${term}沿${focus}向${core}延伸，留下可见变化`][salt]
   }
   if (angle === 'mood') {
-    return [`${term}落实为${focus}与${core}之间的间距与静置状态`,
-            `${focus}与${core}保持可被辨认的${term}式留白与次序`,
-            `${term}体现在${focus}与${core}的排列疏密与停驻时长上`][salt]
+    const quiet = /安静|静谧|平静|沉静|克制|从容|柔和|温柔|舒缓|怀旧/.test(term)
+    const lonely = /孤独|空旷|荒凉|孤寂|冷清|清冷/.test(term)
+    const tense = /紧张|压抑|不安|紧绷|沉重|忧郁|阴郁/.test(term)
+    if (quiet) return `${focus}与${core}保持宽阔间距并静置不动，表面只留一处浅淡反光`
+    if (lonely) return `${focus}单独留在${analysis.setting}一侧，四周留出大面积空白，${core}位于远端`
+    if (tense) return `${focus}与${core}的间距收至最短，边缘几乎相接，周围物件紧密靠拢`
+    return `${focus}与${core}并排置于开阔处，间距均匀舒展，表面纹理清楚可辨`
   }
-  if (angle === 'scene') {
-    return [`${term}作为${analysis.setting}的一部分位于${focus}近旁`,
+  if (angle === 'scene' || angle === 'object') {
+    if (concise) return `${term}静置于${focus}近旁`
+    return [`${term}作为${analysis.setting}的可见边界位于${focus}近旁`,
             `${focus}与${core}在${term}所界定的空间范围内保持位置连贯`,
             `${term}与${analysis.setting}相接，成为${focus}的明确参照`][salt]
   }
+  if (concise) return `${focus}与${core}的间距随${term}发生变化`
   return [
-    `${term}使${focus}与${core}的相对位置形成新的对照`,
+    `${term}前后，${focus}与${core}的相对位置形成新的对照`,
     `${term}之后，${focus}与${core}之间保持清晰的距离变化`,
     `围绕${term}，${focus}与${core}的呼应关系在${analysis.setting}中落定`,
   ][salt]
 }
 
-// 物件类关键词已由焦点/陪衬池承接；其余角度逐镜轮转落位，不堆砌、不重复
+// 全部已选关键词按角度逐镜落位：先保证每个关键词至少有一镜承接，再按镜数轮转补充，
+// 并把句段写入剧本 effect，使审计、画面简述、画面描述与文生图提示词链路一致
 function applyKeywordCues(
   beats: ScriptBeat[],
   selected: string[],
@@ -794,15 +804,49 @@ function applyKeywordCues(
 ): ScriptBeat[] {
   const cues = Array.from(new Set(selected.map(s => s.trim()).filter(Boolean)))
     .map(term => ({ term, angle: classifyKeywordAngle(term) }))
-    .filter(c => c.angle !== 'object' && !SCRIPT_FORBIDDEN.test(c.term))
-  if (!cues.length) return beats
+    .filter(c => !SCRIPT_FORBIDDEN.test(c.term))
+  if (!cues.length || !beats.length) return beats
   const hasCharacter = params.hasCharacter ?? true
-  return beats.map((beat, i) => {
-    const cue = cues[i % cues.length]
+  const out = beats.map(b => ({ ...b }))
+  const allScriptText = () => out.map(b => `${b.focus}${b.supporting}${b.action}${b.effect}${b.keywordCue || ''}`).join('；')
+
+  // 物件类关键词若已进入焦点/陪衬池则无需重复写入句段
+  const actionable = cues.filter(c =>
+    c.angle !== 'object' || !allScriptText().includes(c.term)
+  )
+  if (!actionable.length) return out
+
+  // 首轮：每个关键词至少落位到一个镜头，避免选了却没运用
+  actionable.forEach((cue, k) => {
+    const idx = Math.floor((k * out.length) / actionable.length) % out.length
+    const beat = out[idx]
+    const body = `${beat.focus}${beat.supporting}${beat.action}${beat.effect}${beat.keywordCue || ''}`
+    if (body.includes(cue.term)) return
     const clause = keywordCueClause(cue.term, cue.angle, beat, analysis, hasCharacter)
-    if (!clause || beat.effect.includes(cue.term) || beat.keywordCue?.includes(cue.term)) return beat
-    return { ...beat, keywordCue: clause }
+    if (!clause || SCRIPT_FORBIDDEN.test(clause)) return
+    out[idx] = {
+      ...beat,
+      keywordCue: clause,
+      effect: beat.effect.includes(clause) ? beat.effect : `${beat.effect}；${clause}`,
+    }
   })
+  // 次轮：镜头多于关键词时，按镜序轮转落位其余镜头，保持叙事连贯且不堆叠同一句
+  if (out.length > actionable.length) {
+    out.forEach((beat, i) => {
+      if (beat.keywordCue) return
+      const cue = actionable[i % actionable.length]
+      const body = `${beat.focus}${beat.supporting}${beat.action}${beat.effect}`
+      if (body.includes(cue.term)) return
+      const clause = keywordCueClause(cue.term, cue.angle, beat, analysis, hasCharacter)
+      if (!clause || SCRIPT_FORBIDDEN.test(clause)) return
+      out[i] = {
+        ...beat,
+        keywordCue: clause,
+        effect: `${beat.effect}；${clause}`,
+      }
+    })
+  }
+  return out
 }
 
 // 必现事物按镜头顺序分散落位，避开相邻镜同焦点；整镜重写以保证动作与物件属性一致
@@ -992,7 +1036,7 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
   const frame = frames.find((_, idx) => frameFits(shotSize, frames[(frameIndex + idx) % frames.length], beat))
     || frames.find(f => frameFits(shotSize, f, beat))
   const fallbackProps = analysis.props.filter(p => isConcreteNoun(p) && (!hasCharacter || !PERSON_TRACE_PATTERN.test(p)))
-  const focus = isConcreteNoun(beat.focus) ? beat.focus : (fallbackProps[0] || '旧木箱')
+  const focus = isConcreteNoun(beat.focus) ? beat.focus : (fallbackProps[0] || analysis.coreObject)
   const supporting = isConcreteNoun(beat.supporting) && beat.supporting !== focus
     ? beat.supporting : (fallbackProps.find(p => p !== focus) || focus)
   const safeBeat: ScriptBeat = { ...beat, focus, supporting }

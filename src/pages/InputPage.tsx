@@ -132,7 +132,7 @@ export default function InputPage({ onSuccess }: Props) {
     const timer = window.setTimeout(async () => {
       try {
         const pool = await fetchWebSuggestionPool(
-          cleanTheme, themeCore.coreObject, themeCore.coreAction, controller.signal, specificContent.trim()
+          cleanTheme, themeCore.coreObject, themeCore.coreAction, controller.signal, specificContent.trim(), mood.trim()
         )
         if (controller.signal.aborted) return
         if (!pool.length) {
@@ -157,7 +157,7 @@ export default function InputPage({ onSuccess }: Props) {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [cleanTheme, themeCore.coreObject, themeCore.coreAction, specificContent, suggestionRefresh])
+  }, [cleanTheme, themeCore.coreObject, themeCore.coreAction, specificContent, mood, suggestionRefresh])
 
   const handleThemeChange = (value: string) => {
     setTheme(value)

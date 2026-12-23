@@ -119,16 +119,24 @@ export function buildPrompt(
     RATIO_MAP[aspectRatio],
   ].filter(Boolean).join('，')
 
-  return [
-    `【单帧核心画面（最高优先级）】${visual || scene || subject}`,
-    scene ? `【环境与主题锚点】${scene}` : '',
-    `【主体】${subject}`,
-    `【构图与视角】${framing}`,
-    lighting ? `【光线】${lighting}` : '',
-    color ? `【色彩】${color}` : '',
-    styles ? `【画风】${styles}` : '',
-    noCharacter ? '【画面约束】画面中不得出现任何人物、人脸、手部或人形剪影' : '',
-    `【避免】${gv.negativePrompt}，不要文字、水印、字幕、分镜边框或多格拼贴`,
-    '只呈现上述一个静止瞬间，画面元素与位置关系严格一致',
+  const coreParts = [visual || scene || subject]
+  // 环境与人物外貌只在核心画面尚未表达时补充，避免重复描述造成画面冲突
+  if (scene && !coreParts.some(p => visualSimilarity(p, scene) >= 0.5)) coreParts.push(`环境：${scene}`)
+  if (subject && !noCharacter && !coreParts.some(p => visualSimilarity(p, subject) >= 0.5)) {
+    coreParts.push(`主体：${subject}`)
+  }
+  const main = [
+    `单帧静止画面：${coreParts.join('；')}`,
+    `构图：${framing}`,
+    lighting ? `光线：${lighting}` : '',
+    color ? `色彩：${color}` : '',
+    styles ? `画风：${styles}` : '',
   ].filter(Boolean).join('；')
+  const constraints = [
+    noCharacter ? '画面中不得出现任何人物、人脸、手部或人形剪影' : '',
+    '不要文字、水印、字幕、分镜边框或多格拼贴',
+    `${gv.negativePrompt.slice(0, 90)}，只呈现一个静止瞬间，画面元素与位置关系严格一致`,
+  ].filter(Boolean).join('；')
+  // 主画面优先、约束兜底，确保 URL 截断时也不会丢失负面与静止单帧约束
+  return `${main.slice(0, 560)}；${constraints}`
 }

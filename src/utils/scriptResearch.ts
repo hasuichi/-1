@@ -1,7 +1,7 @@
 import type { GenerateParams, GenerationProgress } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import type { VideoCategoryProfile } from './videoCategories'
-import { resultsToContext, searchWeb, type SearchResult } from './search'
+import { resultsToContext, searchWebMultiSource, type SearchResult } from './search'
 import { extractNounPhrases, isConcreteNoun } from './wordClass'
 import { isThemeRelatedSuggestion } from './suggestions'
 
@@ -23,7 +23,7 @@ async function runQueries(
     const timer = setTimeout(() => controller.abort(), 4000)
     onProgress?.({ stage: label, percent: percentBase + Math.round(((i + 1) / picked.length) * 8), detail: picked[i] })
     try {
-      const list = await searchWeb(picked[i], controller.signal)
+      const list = await searchWebMultiSource(picked[i], controller.signal)
       collected.push(...list.slice(0, 4))
     } catch {
       // 单条检索失败不影响其他检索词
@@ -40,7 +40,7 @@ function extractResearchNouns(results: SearchResult[], analysis: ThemeAnalysis, 
     const nouns = extractNounPhrases(`${r.title} ${r.snippet}`)
     for (const noun of nouns) {
       if (!isConcreteNoun(noun)) continue
-      if (!isThemeRelatedSuggestion(noun, analysis.subject, analysis.coreObject, analysis.coreAction)) continue
+      if (!isThemeRelatedSuggestion(noun, analysis.subject, analysis.coreObject, analysis.coreAction, analysis.specificContent)) continue
       if (!out.includes(noun)) out.push(noun)
       if (out.length >= limit) return out
     }

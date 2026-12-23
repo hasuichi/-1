@@ -22,6 +22,12 @@ export function buildShotBrief(beat: ScriptBeat, hasCharacter: boolean): string 
     hasCharacter ? c.replace(/一名[^，。；]*(?:的人物|人物)/, '人物') : c.replace(/^人物/, '')
   )
   let brief = simplified.slice(0, 2).join('，') || beat.focus
+  // 关键词句段属于剧本可见动作的一部分，优先进入画面简述，保证关键词真正落实到最高优先级画面
+  const cue = beat.keywordCue?.split(/[；;]/)[0]?.trim() || ''
+  if (cue && !brief.includes(cue) && (hasCharacter || !/人物|她|他|双手|面部|脚步|指尖/.test(cue))) {
+    const merged = `${trimEndPunctuation(brief)}，${trimEndPunctuation(cue)}`
+    brief = merged.length <= 46 ? merged : cue
+  }
   if (brief.length > 46) brief = simplified[0] || beat.focus
   if (brief.length > 46) brief = `${brief.slice(0, 44)}…`
   if (!/[。！？]$/.test(brief)) brief += '。'

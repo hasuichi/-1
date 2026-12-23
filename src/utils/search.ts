@@ -112,6 +112,7 @@ async function searchWikipedia(q: string, signal?: AbortSignal): Promise<SearchR
   }))
 }
 
+// 单源快速检索：任一来源成功即返回，供剧本/分镜阶段轻量参考使用
 export async function searchWeb(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const q = query.trim()
   if (!q) return []
@@ -127,6 +128,34 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<Se
     }
   }
   throw lastError instanceof Error ? lastError : new Error('联网检索失败')
+}
+
+// 多重网络检索：同一检索词并发汇聚多个独立来源，交叉验证相关性并扩大关键词覆盖
+export async function searchWebMultiSource(
+  query: string,
+  signal?: AbortSignal,
+  includeWikipedia = false
+): Promise<SearchResult[]> {
+  const q = query.trim()
+  if (!q) return []
+  const sources = [searchBaiduSuggest, searchYoudaoSuggest]
+  if (includeWikipedia) sources.push(searchWikipedia)
+  const settled = await Promise.allSettled(sources.map(source => source(q, signal)))
+  const merged: SearchResult[] = []
+  const seen = new Set<string>()
+  let succeeded = 0
+  settled.forEach(item => {
+    if (item.status !== 'fulfilled') return
+    succeeded++
+    item.value.forEach(r => {
+      const key = r.title.trim()
+      if (!key || seen.has(key)) return
+      seen.add(key)
+      merged.push(r)
+    })
+  })
+  if (!succeeded) throw new Error('联网检索失败')
+  return merged
 }
 
 export function resultsToContext(results: SearchResult[]): string {

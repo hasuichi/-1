@@ -16,7 +16,10 @@ import {
 } from './utils/storyboardEngine'
 import { buildScriptPlanAsync } from './utils/scriptPlanner'
 import { researchForScript, researchForStoryboard } from './utils/scriptResearch'
-import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, splitKeywords } from './utils/suggestions'
+import {
+  buildAssociatedElements, buildThemeSupplementPool, expandFromSelectedKeywords,
+  getRelatedExtras, splitKeywords,
+} from './utils/suggestions'
 
 export const MOCK_MODE = true                       // 改成 false 就切真实后端 /api/storyboard
 export const API_BASE = '/api'
@@ -54,20 +57,31 @@ async function generateWithQuality(
     analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...analysis.props,
   ]))
   const hasCharacter = params.hasCharacter !== false
+  // 已检索过的关键词（含联网词池、已选词与剧本检索名词）：随机补充绝不与它们相同
+  const retrievedKeywords = Array.from(new Set([
+    ...(params.suggestionPool || []), ...selected, ...scriptResearch.nouns,
+  ]))
   const extraPool = Array.from(new Set([
     ...buildThemeSupplementPool(params.theme, analysis, hasCharacter),
-    ...(params.suggestionPool || []), ...scriptResearch.nouns, ...analysis.props,
+    ...analysis.props,
   ]))
   // 保证平均每个分镜至少对应一个元素：只补充能被主题锚点验证的具象物件，不足时允许逻辑复用而不凑数
   const targetElements = params.enrichSuggestions
     ? Math.max(shotCount, Math.ceil(shotCount * 1.25))
     : shotCount
   const needed = Math.max(0, targetElements - baseElements.length)
-  const associated = buildAssociatedElements(analysis, hasCharacter, Math.min(24, needed), seedBase)
+  // 从已选关键词的角度出发扩展全新配套物件，与主题关联物件共同组成随机补充候选
+  const expanded = expandFromSelectedKeywords(
+    selected, analysis, hasCharacter, Math.min(24, needed), seedBase, retrievedKeywords, baseElements
+  )
+  const associated = buildAssociatedElements(
+    analysis, hasCharacter, Math.min(24, needed), seedBase, retrievedKeywords, [...baseElements, ...expanded]
+  )
+  const trustedExtras = Array.from(new Set([...expanded, ...associated]))
   const extraItems = needed > 0
     ? getRelatedExtras(
-      [...extraPool, ...associated], baseElements, Math.min(24, needed), seedBase,
-      analysis.specificItems, analysis, hasCharacter, associated
+      [...extraPool, ...trustedExtras], baseElements, Math.min(24, needed), seedBase,
+      analysis.specificItems, analysis, hasCharacter, trustedExtras, retrievedKeywords
     )
     : []
   const scriptParams: GenerateParams = { ...params, extraItems }
@@ -174,8 +188,8 @@ export interface ImageResult {
 export async function generateShotImage(params: GenerateImageParams): Promise<ImageResult> {
   if (IMAGE_PROVIDER === 'pollinations') {
     const { width, height } = RATIO_SIZE[params.aspectRatio]
-    // 控制 URL 长度，避免过长导致 414
-    const prompt = params.prompt.slice(0, 240)
+    // 保留完整构图与画面约束，仅限制在 Pollinations 可稳定承载的 URL 长度内
+    const prompt = params.prompt.slice(0, 900)
     const seed = (params.seed || 1) + (Number(params.no) || 0) * 13
     const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${width}&height=${height}&seed=${seed}&nologo=true&model=flux`
     return { ok: true, imageUrl }

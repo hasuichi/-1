@@ -303,7 +303,7 @@ interface AnalysisRule {
 const ANALYSIS_RULES: AnalysisRule[] = [
   { test: /雨|暴雨|rain/i, environment: '雨幕笼罩的街景', detail: '雨丝、积水涟漪与潮湿石面', props: ['撑开的深色雨伞', '路边的积水坑', '街角霓虹灯牌', '金属护栏'], color: '冷蓝湿调点缀霓虹', audio: '连绵雨声与踩水细响', cameraBias: ['侧跟', '手持跟拍', '横移'], pace: 'fast', weather: '雨夜', terms: ['雨夜摄影 布光', '雨景电影 运镜'] },
   { test: /夜|深夜|午夜|night/i, environment: '夜色中的城市', detail: '路灯灯罩与窗格轮廓', props: ['路灯杆', '玻璃窗格', '长椅', '停靠的车辆'], color: '深蓝低调与暖灯对比', audio: '远处车流低频轰鸣', cameraBias: ['缓推', '固定机位', '后跟'], timeOfDay: '夜晚', terms: ['夜景电影摄影', '夜间布光技巧'] },
-  { test: /雪|冰|冬|snow/i, environment: '飘雪的冷冽空间', detail: '呼气白雾与积雪足迹', props: ['积雪石阶', '结霜栏杆', '木门框', '一串深浅脚印'], color: '冷白灰调', audio: '踩雪细响与低沉风声', cameraBias: ['缓拉', '固定机位', '航拍俯冲'], pace: 'slow', weather: '雪', terms: ['雪景摄影 曝光', '雪地光线'] },
+  { test: /雪|冰|冬|snow/i, environment: '飘雪的冷冽空间', detail: '呼气白雾与积雪足迹', props: ['积雪石阶', '结霜栏杆', '一串深浅脚印'], color: '冷白灰调', audio: '踩雪细响与低沉风声', cameraBias: ['缓拉', '固定机位', '航拍俯冲'], pace: 'slow', weather: '雪', terms: ['雪景摄影 曝光', '雪地光线'] },
   { test: /雾|烟|fog/i, environment: '雾气弥漫的纵深空间', detail: '若隐若现的层次剪影', props: ['木质栈道', '石拱门', '远处塔尖', '低矮灌木'], color: '低饱和雾灰', audio: '空旷回响与闷隔音效', cameraBias: ['缓推', '纵摇', '轨道平移'], pace: 'slow', weather: '雾', terms: ['雾景 体积光', '大雾电影镜头'] },
   { test: /黄昏|夕阳|日落|sunset/i, environment: '黄昏余晖下的空间', detail: '石阶、屋檐与长椅的轮廓', props: ['长椅', '砖墙', '晾衣绳', '铁艺栏杆'], color: '暖金橙调', audio: '舒缓弦乐与晚风', cameraBias: ['缓拉', '固定机位', '环绕'], pace: 'slow', timeOfDay: '黄昏', terms: ['黄金时刻 摄影', 'golden hour cinematography'] },
   { test: /清晨|黎明|晨光|dawn/i, environment: '清晨薄雾中的场景', detail: '薄雾与窗台上的水珠', props: ['木窗台', '陶瓷杯', '石阶', '晾晒的布匹'], color: '清亮浅调', audio: '鸟鸣与清脆环境音', cameraBias: ['横摇', '缓拉'], pace: 'slow', timeOfDay: '清晨', terms: ['晨光 电影摄影'] },
@@ -477,11 +477,10 @@ export function analyzeThemeDetailed(theme: string, mood = '', specificContent =
     themeText.includes(p) || themeBigrams.some(g => p.includes(g))
   )
   if (!result.environment) result.environment = themeNouns.length
-    ? `围绕${themeNouns[0]}的实体空间` : '由石阶、门框与器物构成的实体空间'
+    ? `围绕${themeNouns[0]}的实体空间` : '围绕主题核心物件的实体空间'
   if (!result.detail) result.detail = allNouns.length
-    ? `${allNouns.slice(0, 3).join('、')}的轮廓` : '石阶、木框与散落物件的轮廓'
-  if (!result.props.length) result.props = allNouns.length
-    ? allNouns.slice(0, 4) : ['木质门框', '石阶', '金属栏杆', '旧木箱']
+    ? `${allNouns.slice(0, 3).join('、')}的轮廓` : '主题物件的轮廓与表面细节'
+  if (!result.props.length) result.props = allNouns.slice(0, 4)
   result.props = Array.from(new Set(result.props))
   const traditional = /古|汉|唐|宋|武侠|江湖|书院|宫|禅|国风/.test(input)
   const looks = traditional
@@ -779,7 +778,7 @@ export function buildConcreteVisualDetailed(plan: ConcreteVisualPlan): { descrip
     detail = detail.replace(/急促脚步/g, '散落纸屑')
     if (PERSON_TRACE_PATTERN.test(detail)) detail = '地面纹理与散落物件'
   }
-  if (!objects.length) objects = ['木质门框', '石阶', '金属栏杆']
+  if (!objects.length) objects = [analysis.coreObject].filter(Boolean)
   const hash = (o: number) => Math.floor(Math.abs(Math.sin((seed + o * 37.13) * 12.9898) * 43758.5453))
 
   let description = ''
