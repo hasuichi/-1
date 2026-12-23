@@ -14,7 +14,7 @@ export const DEFAULT_SCRIPT_MODEL: ScriptModelConfig = {
   apiKey: '',
   model: 'gpt-4o-mini',
   temperature: 0.7,
-  timeoutMs: 60000,
+  timeoutMs: 300000,
 }
 
 export function loadScriptModelConfig(): ScriptModelConfig {
@@ -29,8 +29,10 @@ export function loadScriptModelConfig(): ScriptModelConfig {
       model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_SCRIPT_MODEL.model,
       temperature: typeof parsed.temperature === 'number' && parsed.temperature >= 0 && parsed.temperature <= 2
         ? parsed.temperature : DEFAULT_SCRIPT_MODEL.temperature,
+      // 旧默认 60 秒自动升级到 300 秒；用户自定义的其他值保持不变
       timeoutMs: typeof parsed.timeoutMs === 'number' && parsed.timeoutMs >= 5000 && parsed.timeoutMs <= 300000
-        ? parsed.timeoutMs : DEFAULT_SCRIPT_MODEL.timeoutMs,
+        ? (parsed.timeoutMs === 60000 ? 300000 : parsed.timeoutMs)
+        : DEFAULT_SCRIPT_MODEL.timeoutMs,
     }
   } catch {
     return { ...DEFAULT_SCRIPT_MODEL }
