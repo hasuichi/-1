@@ -3,7 +3,7 @@ import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSimilarity } from './visualSanity'
 
-export const SUGGESTIONS_PER_ROUND = 20
+export const SUGGESTIONS_PER_ROUND = 28
 
 // ---------- 联网检索产生关键词（不限名词，不使用本地泛化词库） ----------
 function cleanTitle(raw: string): string {
@@ -183,76 +183,95 @@ export function extractWebSuggestions(
   const out: string[] = []
   for (const term of ranked) {
     // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
-    if (out.some(prev => visualSimilarity(term, prev) >= 0.78)) continue
+    if (out.some(prev => visualSimilarity(term, prev) >= 0.84)) continue
     out.push(term)
-    if (out.length >= 200) break
+    if (out.length >= 320) break
   }
   return out
 }
 
-// 多角度检索词：主体、行为、场景、道具、材质、动作、情绪、关系、时间、细节，兼顾丰富度与主题锚定
+// 多角度、不同词性的检索词矩阵：名词物件 / 动词动作 / 形容词情绪 / 场景空间 /
+// 关系互动 / 材质纹理 / 时间光线 / 感官细节，每次重新检索轮换角度顺序与模板变体
 export function buildSearchQueries(
-  theme: string, coreObject: string, coreAction: string, specificContent = '', mood = ''
+  theme: string, coreObject: string, coreAction: string,
+  specificContent = '', mood = '', refreshIndex = 0
 ): string[] {
   const t = theme.trim()
-  const q: string[] = [
-    t,
-    coreObject,
-    `${coreObject || t} ${coreAction}`.trim(),
-    ...extractNounPhrases(`${t} ${specificContent}`).slice(0, 3),
-    `${t} 场景 空间`,
-    `${t} 物件 道具`,
-    `${t} 动作 细节`,
-    `${t} 情绪 氛围`,
-    `${t} 关系 变化`,
-    `${coreObject || t} 材质 纹理`,
-    `${specificContent.trim() ? specificContent.trim().slice(0, 20) : `${t} 光线 时间`}`,
-    `${coreObject || t} 特写 局部`,
+  const anchor = (coreObject || t).trim()
+  const m = mood.trim()
+  const spec = specificContent.trim().slice(0, 20)
+  const nounPhrases = extractNounPhrases(`${t} ${specificContent}`).slice(0, 3)
+  const groups: string[][] = [
+    [anchor, `${anchor} 道具`, `${t} 器物 清单`],
+    [`${anchor} ${coreAction}`.trim(), `${t} 动作 过程`, `${anchor} 正在做什么`],
+    [m ? `${anchor} ${m}` : `${t} 情绪 氛围`, m ? `${t} ${m} 氛围` : `${t} 基调 感受`, m ? `${m} 细节` : `${t} 气氛 形容`],
+    [`${t} 场景 空间`, `${anchor} 环境 地点`, `${t} 背景 陈设`],
+    [`${t} 关系 变化`, `${anchor} 前后 对照`, `${t} 呼应 连接`],
+    [`${anchor} 材质 纹理`, `${t} 表面 质感`, `${anchor} 细节 局部`],
+    [`${t} 光线 时间`, `${anchor} 天气 季节`, `${t} 时刻 光影`],
+    [spec || `${t} 声音 细节`, `${anchor} 声音 触感`, `${t} 气味 特写`],
   ]
-  if (mood.trim()) q.unshift(`${coreObject || t} ${mood.trim()}`)
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 12)
+  const q: string[] = [t, ...nounPhrases]
+  const offsets = ['细节', '状态', '变化', '局部', '痕迹', '轮廓']
+  // 每组 3 个模板全部纳入，组内顺序按 refreshIndex 轮转，保证单次检索量大幅扩大且每次角度组合不同
+  for (let g = 0; g < groups.length; g++) {
+    const group = groups[(g + refreshIndex) % groups.length]
+    for (let k = 0; k < group.length; k++) {
+      q.push(group[(k + refreshIndex) % group.length])
+    }
+  }
+  q.push(`${anchor} ${offsets[Math.abs(refreshIndex) % offsets.length]}`)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 30)
 }
 
-// 通过多重联网检索产生主题相关关键词池，全部展示完后由调用方从第一轮循环
+// 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
+// 并可由 exclude 排除已检索过的词，确保「重新检索」得到不同关键词
 export async function fetchWebSuggestionPool(
   theme: string,
   coreObject: string,
   coreAction: string,
   signal?: AbortSignal,
   specificContent = '',
-  mood = ''
+  mood = '',
+  refreshIndex = 0,
+  exclude: string[] = []
 ): Promise<string[]> {
-  const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood)
+  const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex)
   const collected: SearchResult[] = []
   let succeeded = 0
-  for (let qi = 0; qi < queries.length; qi++) {
+  const batchSize = 6
+  for (let start = 0; start < queries.length; start += batchSize) {
     if (signal?.aborted) return []
-    const q = queries[qi]
-    try {
-      // 每个检索词并发汇聚百度、有道（首词加维基）多源结果，交叉保障相关性
-      const list = await searchWebMultiSource(q, signal, qi === 0)
-      if (list.length) {
+    const batch = queries.slice(start, start + batchSize)
+    const settled = await Promise.allSettled(
+      batch.map((q, k) => searchWebMultiSource(q, signal, start + k === 0))
+    )
+    let batchSucceeded = false
+    settled.forEach(item => {
+      if (item.status === 'fulfilled' && item.value.length) {
         succeeded++
-        collected.push(...list)
+        batchSucceeded = true
+        collected.push(...item.value)
       }
-    } catch {
-      // 首个查询全部来源失败说明当前网络不可达，避免每条查询重复等待超时
-      if (succeeded === 0) break
-    }
+    })
+    // 首批全部来源失败说明当前网络不可达，避免后续批次重复等待超时
+    if (start === 0 && !batchSucceeded) break
   }
   // 全部查询均失败：交由上层提示联网检索失败并重试，不退回本地词库
   if (succeeded === 0) throw new Error('联网检索失败')
   const pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood)
-  // 主题核心对象优先，确保与主题最直接相关；关键词不限名词
-  const head = [coreObject, theme].filter(isValidKeyword)
-  const rest = pool.filter(item => !head.includes(item))
-  // 按角度轮转交织：每个轮次都能同时看到物件、动作、情绪、场景与关系类关键词
+  const seen = new Set(exclude)
+  // 主题核心对象优先（仅首次），确保与主题最直接相关；关键词不限名词
+  const head = refreshIndex === 0 ? [coreObject, theme].filter(isValidKeyword) : []
+  const rest = pool.filter(item => !head.includes(item) && !seen.has(item))
+  // 按角度轮转交织，且起始角度随 refreshIndex 变化，每次检索都覆盖不同词性
   const buckets = groupKeywordsByAngle(rest)
   const angles: KeywordAngle[] = ['object', 'action', 'mood', 'scene', 'relation']
+  const rotatedAngles = [...angles.slice(refreshIndex % angles.length), ...angles.slice(0, refreshIndex % angles.length)]
   const interleaved: string[] = []
   let remaining = rest.length
   while (remaining > 0) {
-    for (const angle of angles) {
+    for (const angle of rotatedAngles) {
       const item = buckets[angle].shift()
       if (item) { interleaved.push(item); remaining-- }
     }
@@ -260,7 +279,7 @@ export async function fetchWebSuggestionPool(
   return Array.from(new Set([...head, ...interleaved]))
 }
 
-const SUGGESTION_ROUND_STEP = 10
+const SUGGESTION_ROUND_STEP = 14
 
 export function totalSuggestionRounds(pool: string[]): number {
   if (!pool.length) return 1

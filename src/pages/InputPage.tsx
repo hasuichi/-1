@@ -80,10 +80,12 @@ export default function InputPage({ onSuccess }: Props) {
   const [customAddedThisRound, setCustomAddedThisRound] = useState<string[]>([])
   const [selectedSuggestions, setSelectedSuggestions] = useState<string[]>([])
   const [enrichSuggestions, setEnrichSuggestions] = useState(false)
-  const [enrichPromptOpen, setEnrichPromptOpen] = useState(false)
   const [scriptModelConfig, setScriptModelConfig] = useState<ScriptModelConfig>(() => loadScriptModelConfig())
   const [scriptModelOpen, setScriptModelOpen] = useState(false)
   const suggestionAbortRef = useRef<AbortController | null>(null)
+  const seenKeywordsRef = useRef<string[]>([])
+  const lastRefreshRef = useRef(0)
+  const lastContextRef = useRef('')
 
   const updateScriptModel = (patch: Partial<ScriptModelConfig>) => {
     setScriptModelConfig(prev => {
@@ -120,10 +122,26 @@ export default function InputPage({ onSuccess }: Props) {
   useEffect(() => {
     suggestionAbortRef.current?.abort()
     if (!cleanTheme) {
+      seenKeywordsRef.current = []
+      lastRefreshRef.current = 0
+      lastContextRef.current = ''
       setWebSuggestionPool([])
       setSuggestionsLoading(false)
       setSuggestionsError('')
       return
+    }
+    const contextKey = `${cleanTheme}|${themeCore.coreObject}|${themeCore.coreAction}|${specificContent.trim()}|${mood.trim()}`
+    const contextChanged = lastContextRef.current !== contextKey
+    const refreshChanged = lastRefreshRef.current !== suggestionRefresh
+    lastContextRef.current = contextKey
+    lastRefreshRef.current = suggestionRefresh
+    const isRefresh = refreshChanged && !contextChanged
+    if (contextChanged) {
+      seenKeywordsRef.current = []
+      setWebSuggestionPool([])
+      setSelectedSuggestions([])
+      setCustomAddedThisRound([])
+      setSuggestionRound(0)
     }
     const controller = new AbortController()
     suggestionAbortRef.current = controller
@@ -132,21 +150,22 @@ export default function InputPage({ onSuccess }: Props) {
     const timer = window.setTimeout(async () => {
       try {
         const pool = await fetchWebSuggestionPool(
-          cleanTheme, themeCore.coreObject, themeCore.coreAction, controller.signal, specificContent.trim(), mood.trim()
+          cleanTheme, themeCore.coreObject, themeCore.coreAction, controller.signal,
+          specificContent.trim(), mood.trim(), suggestionRefresh, seenKeywordsRef.current
         )
         if (controller.signal.aborted) return
-        if (!pool.length) {
-          setWebSuggestionPool([])
-          setSuggestionsError('联网未检索到与主题相关的关键词，请换一个更具体的主题或重试；也可以直接自行添加')
-        } else {
-          setWebSuggestionPool(pool)
-          setSuggestionRound(0)
-          setSelectedSuggestions([])
-          setCustomAddedThisRound([])
+        const fresh = pool.filter(item => !seenKeywordsRef.current.includes(item))
+        seenKeywordsRef.current = Array.from(new Set([...seenKeywordsRef.current, ...pool]))
+        if (!fresh.length) {
+          setSuggestionsError('本轮未检索到新的关键词，请再点「重新检索」或自行添加')
+          return
         }
+        setWebSuggestionPool(prev => Array.from(new Set([...prev, ...fresh])))
+        setSuggestionRound(0)
+        setCustomAddedThisRound([])
+        if (isRefresh) showToast(`重新检索到 ${fresh.length} 个不同关键词`)
       } catch {
         if (!controller.signal.aborted) {
-          setWebSuggestionPool([])
           setSuggestionsError('联网检索暂不可用，请检查网络后点「重新检索」；或直接自行添加关键词（无需联网）')
         }
       } finally {
@@ -166,7 +185,8 @@ export default function InputPage({ onSuccess }: Props) {
     setCustomAddedThisRound([])
     setSelectedSuggestions([])
     setEnrichSuggestions(false)
-    setEnrichPromptOpen(false)
+    seenKeywordsRef.current = []
+    lastContextRef.current = ''
     setWebSuggestionPool([])
     setSuggestionsError('')
   }
@@ -181,7 +201,6 @@ export default function InputPage({ onSuccess }: Props) {
       return
     }
     setSelectedSuggestions(prev => [...prev, item])
-    if (selectedSuggestions.length === 0) setEnrichPromptOpen(true)
   }
 
   const addCustomSuggestion = () => {
@@ -208,7 +227,6 @@ export default function InputPage({ onSuccess }: Props) {
     }
     setCustomAddedThisRound(prev => [...prev, val])
     setSelectedSuggestions(prev => [...prev, val])
-    if (selectedSuggestions.length === 0) setEnrichPromptOpen(true)
     setCustomSuggestion('')
     showToast(`已添加并默认选中「${val}」`)
   }
@@ -559,7 +577,7 @@ export default function InputPage({ onSuccess }: Props) {
                     ? '正在联网检索与主题相关的关键词...'
                     : suggestionsError
                       ? '联网检索未成功，可直接自行添加关键词（无需联网）'
-                      : `联网检索 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 多角度扩展（物件/动作/情绪/场景/关系）· 至少选 1 个，最多 ${maxSuggestionPicks} 个 · 每轮可自行添加最多 ${maxSuggestionPicks} 个（自动选中）`}
+                      : `联网检索 · 词池 ${suggestionPool.length} 个 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 多角度不同词性（物件/动作/情绪/场景/关系）· 重新检索可获取不同关键词 · 至少选 1 个，最多 ${maxSuggestionPicks} 个`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -584,6 +602,35 @@ export default function InputPage({ onSuccess }: Props) {
                   🔄 换一个
                 </button>
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-black/25 border border-border/70 px-3 py-2">
+              <div>
+                <span className="block text-xs font-medium text-white">自动补充相关元素</span>
+                <span className="block text-[11px] text-muted">
+                  可随时开关；补充元素不与已检索关键词重复，可从已选词角度扩展
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enrichSuggestions}
+                aria-label="是否自动补充相关元素"
+                onClick={() => {
+                  const next = !enrichSuggestions
+                  setEnrichSuggestions(next)
+                  showToast(next ? '已开启自动补充相关元素' : '已关闭自动补充，仅使用所选关键词')
+                }}
+                className={`relative shrink-0 w-10 h-5 rounded-full transition-colors ${
+                  enrichSuggestions ? 'bg-primary' : 'bg-black/50 border border-border'
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+                    enrichSuggestions ? 'translate-x-5' : ''
+                  }`}
+                />
+              </button>
             </div>
 
             {suggestionsLoading && (
@@ -651,25 +698,15 @@ export default function InputPage({ onSuccess }: Props) {
               </span>
               <div className="flex flex-wrap gap-2">
                 {selectedSuggestions.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setEnrichPromptOpen(true)}
-                      className="text-[11px] text-primary hover:text-primary-2"
-                    >
-                      {enrichSuggestions ? '已随机补充相关元素（点击修改）' : '仅使用所选关键词（点击修改）'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedSuggestions([])
-                        setEnrichSuggestions(false)
-                      }}
-                      className="text-[11px] text-muted hover:text-white"
-                    >
-                      清空选择
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSuggestions([])
+                    }}
+                    className="text-[11px] text-muted hover:text-white"
+                  >
+                    清空选择
+                  </button>
                 )}
               </div>
             </div>
@@ -1005,42 +1042,6 @@ export default function InputPage({ onSuccess }: Props) {
           {submitting ? '正在创作分镜脚本...' : qualityTier === 'deep' ? `深度打磨生成（${qualityMinutes || '8'} 分钟质量档）` : '生成分镜脚本'}
         </button>
       </form>
-
-      {enrichPromptOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
-          <div className="w-full max-w-md rounded-2xl bg-card border border-primary/40 p-6 space-y-4 shadow-2xl">
-            <div className="text-base font-semibold text-white">是否由程序随机补充更多相关物件、元素？</div>
-            <p className="text-xs text-muted leading-relaxed">
-              你已选择关键词「{selectedSuggestions.join('、')}」，其中具象物件将在脚本中必定出现，动作/情绪类关键词将融入剧情推进与画面基调。
-              程序可再随机补充若干主题相关的具象物件与元素，让画面更丰富；也可仅保留你选中的关键词对应的物件。
-            </p>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setEnrichSuggestions(true)
-                  setEnrichPromptOpen(false)
-                  showToast('已开启随机补充相关元素')
-                }}
-                className="w-full btn-gradient rounded-xl py-2.5 text-sm"
-              >
-                是，随机补充更多相关物件与元素
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEnrichSuggestions(false)
-                  setEnrichPromptOpen(false)
-                  showToast('将仅使用你选中的关键词')
-                }}
-                className="w-full rounded-xl bg-black/30 border border-border py-2.5 text-sm text-slate-200 hover:bg-black/45 transition-colors"
-              >
-                否，仅使用我选中的关键词
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <SearchModal
         open={searchOpen}
