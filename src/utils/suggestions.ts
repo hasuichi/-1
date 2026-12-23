@@ -2,6 +2,11 @@ import { searchWebMultiSource, type SearchResult } from './search'
 import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSignature, visualSimilarity } from './visualSanity'
+import {
+  buildLocalConceptNetwork, conceptRelevance, interleaveByConcept,
+  requestConceptNetwork, CONCEPT_DIMENSIONS, type ConceptNetwork,
+} from './conceptNetwork'
+import type { ScriptModelConfig } from '../types'
 
 // ---------- 联网检索产生关键词（不限名词，不使用本地泛化词库） ----------
 function cleanTitle(raw: string): string {
@@ -69,17 +74,21 @@ export function isValidKeyword(text: string): boolean {
 }
 
 // 关键词角度：物件/动作/情绪/场景/关系，决定它在剧本中的正确呈现形式
-export type KeywordAngle = 'object' | 'action' | 'mood' | 'scene' | 'relation'
+export type KeywordAngle = 'object' | 'action' | 'mood' | 'scene' | 'relation' | 'concept'
 
+// 概念短语（来历/种类/形状/味道/样子/文化等）不是物件，须以知识、台词或画面细节正确呈现
+const CONCEPT_PHRASE =
+  /的来历|的种类|的形状|的味道|的样子|的历史|的故事|的文化|的由来|的做法|的讲究|的含义|代表什么|是什么|怎么吃|怎么做的|的寓意/
 const ACTION_WORD =
-  /追逐|奔跑|行走|靠近|离开|告别|重逢|翻|推|拉|拾|放|打开|合上|探索|寻找|等待|回望|跟随|飘|落|流|闪|响起|低语|交谈|转身|停留|出发|抵达|停步|错身|伸手|移开|环绕|匀开|扫过|晃动|滴落|升起/
+  /追逐|奔跑|行走|靠近|离开|告别|重逢|翻|推|拉|拾|放|打开|合上|探索|寻找|等待|回望|跟随|飘|落|流|闪|响起|低语|交谈|转身|停留|出发|抵达|停步|错身|伸手|移开|环绕|匀开|扫过|晃动|滴落|升起|吃|喝|点餐|排队|外带|咬/
 const MOOD_WORD =
-  /安静|平静|温暖|冷清|孤独|紧张|压抑|欢快|明亮|阴郁|克制|怅然|静谧|怀旧|温柔|肃穆|空旷|喧嚣|柔和|沉重|轻松|神秘|不安|坚定|忧郁|浪漫|荒凉|从容|孤寂|清凉|沉静|舒缓|紧绷/
+  /安静|平静|温暖|冷清|孤独|紧张|压抑|欢快|明亮|阴郁|克制|怅然|静谧|怀旧|温柔|肃穆|空旷|喧嚣|柔和|沉重|轻松|神秘|不安|坚定|忧郁|浪漫|荒凉|从容|孤寂|清凉|沉静|舒缓|紧绷|美味|多汁|松软|金黄|酥脆|香气|便利|烟火气/
 const RELATION_WORD =
   /重逢|告别|分别|相望|并肩|对峙|错过|等待|守护|陪伴|和解|依赖|距离|呼应|对照|连接|交接|回望|相随|错身/
 
 export function classifyKeywordAngle(term: string): KeywordAngle {
   const s = term.trim()
+  if (CONCEPT_PHRASE.test(s)) return 'concept'
   if (RELATION_WORD.test(s)) return 'relation'
   if (MOOD_WORD.test(s)) return 'mood'
   if (ACTION_WORD.test(s)) return 'action'
@@ -105,7 +114,7 @@ export function splitKeywords(items: string[]): { objects: string[]; narratives:
 
 // 按角度归类关键词，保证剧本中以对应形式体现而非一律当作物件
 export function groupKeywordsByAngle(items: string[]): Record<KeywordAngle, string[]> {
-  const out: Record<KeywordAngle, string[]> = { object: [], action: [], mood: [], scene: [], relation: [] }
+  const out: Record<KeywordAngle, string[]> = { object: [], action: [], mood: [], scene: [], relation: [], concept: [] }
   Array.from(new Set(items.map(s => s.trim()).filter(Boolean))).forEach(item => {
     out[classifyKeywordAngle(item)].push(item)
   })
@@ -178,42 +187,50 @@ export interface KeywordValidity {
   reason?: string
 }
 
-// 关键词准入总闸：格式、词性、主题相关性、可叙事性四项全部通过才允许进入词池
+// 关键词准入总闸：以「概念语义网络维度命中」为主、字面锚点为辅；允许与主题零字面重合但语义强相关的词
 export function validateKeyword(
   raw: string,
   theme: string,
   coreObject: string,
   coreAction: string,
   specificContent = '',
-  mood = ''
+  mood = '',
+  network?: ConceptNetwork | null
 ): KeywordValidity {
   const term = cleanTitle(raw)
   if (!isValidKeyword(term)) return { valid: false, angle: 'object', score: -1, reason: '格式或噪声' }
   if (BROKEN_BOUNDARY.test(term) || VERB_OBJECT_FRAGMENT.test(term)) {
     return { valid: false, angle: 'object', score: -1, reason: '词性残缺' }
   }
-  const anchorText = `${theme}${specificContent}`
-  if (unanchoredGenericProp(term, anchorText)) {
-    return { valid: false, angle: 'object', score: -1, reason: '未锚定泛化物' }
-  }
-  if (coreObject && term.includes(coreObject) && CORE_ECHO_TAIL.test(term) &&
-      !specificContent.includes(term) && !mood.includes(term)) {
-    return { valid: false, angle: 'object', score: -1, reason: '核心词回声' }
-  }
-  const score = keywordRelevance(term, theme, coreObject, coreAction, specificContent, mood)
-  if (score < 3) return { valid: false, angle: 'object', score, reason: '主题相关性不足' }
   const angle = classifyKeywordAngle(term)
-  // 每个角度必须能被剧本以正确形式承接，否则即使相关也不算有效关键词
+  const conceptScore = conceptRelevance(term, network)
+  const inNetwork = conceptScore >= 9
+  const anchorText = `${theme}${specificContent}`
+  // 概念网络明确收录的词不再按泛化/回声规则否决；仅字面兜底时才启用严格防护
+  if (!inNetwork && unanchoredGenericProp(term, anchorText)) {
+    return { valid: false, angle, score: -1, reason: '未锚定泛化物' }
+  }
+  if (!inNetwork && coreObject && term.includes(coreObject) && CORE_ECHO_TAIL.test(term) &&
+      !specificContent.includes(term) && !mood.includes(term)) {
+    return { valid: false, angle, score: -1, reason: '核心词回声' }
+  }
+  const literalScore = keywordRelevance(term, theme, coreObject, coreAction, specificContent, mood)
+  // 概念维度命中即判为强相关，不要求与主题有共同字；否则保留字面锚点兜底
+  const score = Math.max(conceptScore, literalScore)
+  if (conceptScore < 4 && literalScore < 4) {
+    return { valid: false, angle, score, reason: '不在概念语义网络中' }
+  }
   if (angle === 'object' && !isConcreteNoun(term)) {
     return { valid: false, angle, score, reason: '非具象物件' }
   }
-  if (angle === 'scene' && !isFixedObject(term) && !SCENE_TAIL.test(term) && !isConcreteNoun(term)) {
+  if (angle === 'concept') return { valid: true, angle, score }
+  if (angle === 'scene' && !inNetwork && !isFixedObject(term) && !SCENE_TAIL.test(term) && !isConcreteNoun(term)) {
     return { valid: false, angle, score, reason: '场景词不可定位' }
   }
-  if (angle === 'action' && !ACTION_WORD.test(term) && !/(动|走|跑|翻|开|合|停|落|升|响|亮|暗|变|转|回|来|去|找|等|送|收|放|取|拾|推|拉|擦|写|读|看|听|说|望)/.test(term)) {
+  if (angle === 'action' && !inNetwork && !ACTION_WORD.test(term) && !/(动|走|跑|翻|开|合|停|落|升|响|亮|暗|变|转|回|来|去|找|等|送|收|放|取|拾|推|拉|擦|写|读|看|听|说|望)/.test(term)) {
     return { valid: false, angle, score, reason: '动作不明确' }
   }
-  if (angle === 'mood' && !MOOD_WORD.test(term) && !/(感|氛围|气息|味道|静|暖|冷|轻|沉)/.test(term)) {
+  if (angle === 'mood' && !inNetwork && !MOOD_WORD.test(term) && !/(感|氛围|气息|味道|静|暖|冷|轻|沉)/.test(term)) {
     return { valid: false, angle, score, reason: '情绪不明确' }
   }
   return { valid: true, angle, score }
@@ -226,17 +243,18 @@ export function keywordQualityReport(
   coreObject: string,
   coreAction: string,
   specificContent = '',
-  mood = ''
+  mood = '',
+  network?: ConceptNetwork | null
 ): { total: number; valid: number; ratio: number; rejected: Array<{ term: string; reason?: string }> } {
   const rejected: Array<{ term: string; reason?: string }> = []
+  const unique = Array.from(new Set(pool))
   let valid = 0
-  for (const term of Array.from(new Set(pool))) {
-    const v = validateKeyword(term, theme, coreObject, coreAction, specificContent, mood)
+  for (const term of unique) {
+    const v = validateKeyword(term, theme, coreObject, coreAction, specificContent, mood, network)
     if (v.valid) valid++
     else rejected.push({ term, reason: v.reason })
   }
-  const total = Array.from(new Set(pool)).length
-  return { total, valid, ratio: total ? valid / total : 1, rejected }
+  return { total: unique.length, valid, ratio: unique.length ? valid / unique.length : 1, rejected }
 }
 
 export function extractWebSuggestions(
@@ -247,7 +265,8 @@ export function extractWebSuggestions(
   specificContent = '',
   mood = '',
   exclude: string[] = [],
-  dedupeThreshold = 0.84
+  dedupeThreshold = 0.84,
+  network?: ConceptNetwork | null
 ): string[] {
   const scored = new Map<string, number>()
   const seen = new Set(exclude)
@@ -260,7 +279,7 @@ export function extractWebSuggestions(
     for (const raw of candidates) {
       const term = cleanTitle(raw)
       if (scored.has(term) || seen.has(term)) continue
-      const validity = validateKeyword(term, theme, coreObject, coreAction, specificContent, mood)
+      const validity = validateKeyword(term, theme, coreObject, coreAction, specificContent, mood, network)
       if (!validity.valid) continue
       scored.set(term, validity.score)
     }
@@ -339,7 +358,10 @@ export function buildSearchQueries(
     const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
     q.push(`${s1} 相关`, `${anchor} ${s2} 细节`, `${s2} 变化`)
   }
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 84)
+  // 14 个概念语义维度直接作为检索词，触发「组成/同类/场所/代表/引申」等非字面联想
+  const dimShort = CONCEPT_DIMENSIONS.map(d => d.replace(/^由什么|^有什么|^可以|^与什么/, ''))
+  dimShort.forEach((d, idx) => q.push(`${t} ${d}`, `${anchors[idx % anchors.length]} ${d}`))
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 100)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
@@ -352,8 +374,21 @@ export async function fetchWebSuggestionPool(
   specificContent = '',
   mood = '',
   refreshIndex = 0,
-  exclude: string[] = []
+  exclude: string[] = [],
+  modelConfig?: ScriptModelConfig,
+  onNetwork?: (network: ConceptNetwork) => void
 ): Promise<string[]> {
+  // 概念语义网络：外接模型按 14 维度生成，本地常识图谱兜底并补足维度
+  const localNetwork = buildLocalConceptNetwork(theme, specificContent, mood)
+  const modelNetwork = modelConfig ? await requestConceptNetwork(modelConfig, theme, specificContent, mood, signal) : null
+  const mergedMap = new Map(localNetwork.terms.map(t => [t.term, t]))
+  if (modelNetwork) modelNetwork.terms.forEach(t => mergedMap.set(t.term, t))
+  const network: ConceptNetwork = {
+    core: theme.trim(),
+    terms: Array.from(mergedMap.values()),
+    source: modelNetwork ? 'model' : 'local',
+  }
+  onNetwork?.(network)
   const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude)
   const collected: SearchResult[] = []
   let succeeded = 0
@@ -379,15 +414,20 @@ export async function fetchWebSuggestionPool(
   // 全部查询均失败：交由上层提示联网检索失败并重试，不退回本地词库
   if (succeeded === 0) throw new Error('联网检索失败')
   // 新词不足时放宽字面去重，确保多次重新检索仍可产出不同关键词
-  let pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.84)
+  let pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.84, network)
   if (pool.length < 16 && exclude.length) {
-    pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.94)
+    pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.94, network)
   }
+  // 概念网络词与联网词合并：语义联想词不受字面去重挤压，覆盖零字面重合的强相关概念
+  const conceptTerms = network.terms
+    .map(t => t.term)
+    .filter(t => validateKeyword(t, theme, coreObject, coreAction, specificContent, mood, network).valid)
+  pool = Array.from(new Set([...pool, ...conceptTerms]))
   const seen = new Set(exclude)
   // 主题与具体内容核心名词优先（仅首次），确保关键词同时参考两者
   const head = refreshIndex === 0
     ? [coreObject, theme, ...extractNounPhrases(specificContent).slice(0, 2)]
-        .filter(term => validateKeyword(term, theme, coreObject, coreAction, specificContent, mood).valid)
+        .filter(term => validateKeyword(term, theme, coreObject, coreAction, specificContent, mood, network).valid)
     : []
   // 与已检索词做相似度过滤，保证「重新检索」得到的是不同关键词而非近义换皮
   const seenGrams = exclude.map(s => visualSignature(s))
@@ -412,7 +452,7 @@ export async function fetchWebSuggestionPool(
   }
   // 按角度轮转交织，且起始角度随 refreshIndex 变化，每次检索都覆盖不同词性
   const buckets = groupKeywordsByAngle(rest)
-  const angles: KeywordAngle[] = ['object', 'action', 'mood', 'scene', 'relation']
+  const angles: KeywordAngle[] = ['object', 'action', 'mood', 'scene', 'relation', 'concept']
   const rotatedAngles = [...angles.slice(refreshIndex % angles.length), ...angles.slice(0, refreshIndex % angles.length)]
   const interleaved: string[] = []
   let remaining = rest.length
@@ -426,9 +466,10 @@ export async function fetchWebSuggestionPool(
   // 联网词优先，再用同锚点派生词补足词池规模；派生词同样须通过严格准入总闸
   const derived = deriveAnchoredKeywords(
     theme, coreObject, coreAction, specificContent, mood,
-    [...exclude, ...baseResult]
+    [...exclude, ...baseResult],
+    network
   )
-  return Array.from(new Set([...baseResult, ...derived]))
+  return interleaveByConcept(Array.from(new Set([...baseResult, ...derived])), network)
 }
 
 // 锚点派生词：以主题与具体内容中真实出现的具象名词为词根，组合自然可入画的部位/状态/动作搭配。
@@ -451,7 +492,8 @@ export function deriveAnchoredKeywords(
   coreAction: string,
   specificContent = '',
   mood = '',
-  exclude: string[] = []
+  exclude: string[] = [],
+  network?: ConceptNetwork | null
 ): string[] {
   const roots = Array.from(new Set([
     ...extractNounPhrases(`${theme} ${specificContent}`),
@@ -465,7 +507,7 @@ export function deriveAnchoredKeywords(
     for (const suffix of suffixes) {
       const term = `${root}${suffix}`
       if (seen.has(term) || out.includes(term)) continue
-      if (!validateKeyword(term, theme, coreObject, coreAction, specificContent, mood).valid) continue
+      if (!validateKeyword(term, theme, coreObject, coreAction, specificContent, mood, network).valid) continue
       if (out.some(prev => visualSimilarity(term, prev) >= 0.84)) continue
       out.push(term)
       seen.add(term)

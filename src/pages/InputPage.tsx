@@ -14,6 +14,7 @@ import {
   DEFAULT_IMAGE_ENGINE, IMAGE_MODEL_PRESETS, loadImageEngineConfig, saveImageEngineConfig,
   type ImageEngineConfig, type ImageEngineProvider,
 } from '../utils/imageGenerator'
+import { buildLocalConceptNetwork, type ConceptNetwork } from '../utils/conceptNetwork'
 import SearchModal from '../components/SearchModal'
 import { useToast } from '../components/Toast'
 
@@ -73,6 +74,7 @@ export default function InputPage({ onSuccess }: Props) {
   const [qualityMinutes, setQualityMinutes] = useState('45')
   const [imageEngine, setImageEngine] = useState<ImageEngineConfig>(() => loadImageEngineConfig())
   const [imageEngineOpen, setImageEngineOpen] = useState(false)
+  const [conceptNetwork, setConceptNetwork] = useState<ConceptNetwork | null>(null)
   const [progress, setProgress] = useState<GenerationProgress | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -165,7 +167,8 @@ export default function InputPage({ onSuccess }: Props) {
       try {
         const pool = await fetchWebSuggestionPool(
           cleanTheme, themeCore.coreObject, themeCore.coreAction, controller.signal,
-          specificContent.trim(), mood.trim(), suggestionRefresh, seenKeywordsRef.current
+          specificContent.trim(), mood.trim(), suggestionRefresh, seenKeywordsRef.current,
+          scriptModelConfig, setConceptNetwork
         )
         if (controller.signal.aborted) return
         const fresh = pool.filter(item => !seenKeywordsRef.current.includes(item))
@@ -223,7 +226,10 @@ export default function InputPage({ onSuccess }: Props) {
       showToast('请输入 2–16 字的关键词（可为物件、动作、情绪或氛围，勿含运镜、光线或检索噪声）')
       return
     }
-    const validity = validateKeyword(val, theme, themeCore.coreObject, themeCore.coreAction, specificContent, mood)
+    const validity = validateKeyword(
+      val, theme, themeCore.coreObject, themeCore.coreAction, specificContent, mood,
+      conceptNetwork || buildLocalConceptNetwork(theme, specificContent, mood)
+    )
     if (!validity.valid) {
       showToast(`「${val}」与主题/具体内容关联不足（${validity.reason || '相关性不达标'}），请换成更贴合的关键词`)
       return
@@ -601,7 +607,7 @@ export default function InputPage({ onSuccess }: Props) {
                     ? '正在联网检索与主题相关的关键词...'
                     : suggestionsError
                       ? '联网检索未成功，可直接自行添加关键词（无需联网）'
-                      : `三源联网检索 · 词池 ${suggestionPool.length} 个 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 多角度不同词性（物件/动作/情绪/场景/关系）· 相关性有效性 ≥ 80% 准入 · 重新检索可获取不同关键词 · 至少选 1 个，最多 ${maxSuggestionPicks} 个`}
+                      : `概念语义网络（分类/属于/在哪里/包含/同类/特征/组成/经历/内涵/文化/代表/绑定/引申 14 维度）· 词池 ${suggestionPool.length} 个 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 允许与主题零字面重合但语义强相关 · 相关性有效性 ≥ 80% · 至少选 1 个，最多 ${maxSuggestionPicks} 个`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">

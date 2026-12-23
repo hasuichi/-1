@@ -40,7 +40,9 @@ export function isConcreteNoun(term: string): boolean {
   if (VERB_MIDDLE.test(s)) return false
   if (VERB_TAIL.test(s)) return false
   // 须以典型物件名词字收尾，避免「潮（湿）」这类首字命中造成的词性误判
-  return new RegExp(`${NOUN_TAIL.source}$`).test(s)
+  // 饮食/食材类具象名词尾字，避免「汉堡胚、酸黄瓜、炸鸡、披萨、肉夹馍」被误判为场景词
+  const FOOD_NOUN_TAIL = /胚|瓜|鸡|萨|馍|堡|肠|饼|糕|饺|面|粥|饭|汤|饮|茶|咖啡|乐|淋|肉|菌|菜|豆|虾|蟹|奶|糖|盐|酱|汁|油|醋|葱|蒜|姜|椒|卷|串|排|翅|腿|馅|酥|薯|莓|桃|梨|蕉|橙|柚|柠|椰|枣|栗|芝士|沙拉/
+  return new RegExp(`(?:${NOUN_TAIL.source}|${FOOD_NOUN_TAIL.source})$`).test(s)
 }
 
 // 从文本中抽取具象名词性物件短语：按虚词切分后取最长合规名词，避免切出动词/形容词碎片

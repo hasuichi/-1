@@ -320,6 +320,22 @@ export function keywordUsage(
     if (tense) return `${focus}与${supporting}几乎贴在一起，边沿收紧，光只落在窄窄一线`
     return `${focus}置于开阔处，与${supporting}之间留出匀称的空隙`
   }
+  if (angle === 'concept') {
+    // 「来历/种类/形状/味道/样子/文化」等概念短语不是物件，须化为可见的物证、陈列或感官细节
+    if (/来历|历史|故事|由来/.test(term)) {
+      return `柜台边一张旧海报上印着早年的字样，边角已经卷起，恰好与${focus}相对`
+    }
+    if (/种类|分类|做法|讲究/.test(term)) {
+      return `两种不同做法的${focus}并排摆着，夹层里的配料一厚一薄，形成清楚对照`
+    }
+    if (/形状|样子|外观/.test(term)) {
+      return `${focus}圆润的轮廓在光里显出层层叠起的边线，厚度与层次都看得见`
+    }
+    if (/味道|香气|口感|美味/.test(term)) {
+      return `${focus}切开的缝隙里漫出一点热气，酱汁沿着边缘慢慢渗出`
+    }
+    return `墙上的旧照片与柜台上的招牌并排挂着，把${focus}与${analysis.setting}的往来记在一处`
+  }
   if (angle === 'scene') {
     return `${term}的边界把${focus}与${analysis.coreObject}分成前后两层，彼此仍有照应`
   }
