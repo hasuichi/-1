@@ -187,6 +187,45 @@ export function buildModelPrompt(
   return lines.filter(Boolean).join('\n')
 }
 
+// 第二阶段：把上一轮剧本交回外接模型逐镜打磨，强制输出修订后的完整 JSON
+export function buildModelPolishPrompt(
+  current: { logline: string; acts: Array<{ summary?: string }>; beats: Array<{
+    focus: string; supporting: string; action: string; effect: string; cause: string
+  }> },
+  params: GenerateParams,
+  analysis: ThemeAnalysis,
+  category: VideoCategoryProfile,
+  count: number,
+  selected: string[],
+  durations?: number[]
+): string {
+  const hasCharacter = params.hasCharacter !== false
+  const { narratives } = splitKeywords(selected)
+  return [
+    '这是你上一轮写出的剧本草稿。现在以三十年资深编剧的身份逐镜打磨，直接输出修订后的完整 JSON，不要只给修改意见，不要输出 JSON 之外的文字。',
+    `主题（唯一核心）：${analysis.subject}；核心对象：${analysis.coreObject}；核心行为：${analysis.coreAction}`,
+    `叙事空间：${analysis.setting}；具体细节：${analysis.detail}`,
+    params.specificContent ? `具体内容要求（优先级仅次于主题，必须逐镜落实）：${params.specificContent}` : '',
+    `视频分类：${category.label}；人物设置：${hasCharacter ? `有人物「${analysis.subjectLook}」` : '无人物，不得出现任何人物痕迹'}`,
+    selected.length ? `关键词（按词性正确运用，不得当作物件名或口号）：${selected.join('、')}` : '',
+    narratives.length ? `其中非物件关键词（动作/情绪/氛围/关系）须化为具体可见行为、间距、留白或前后镜状态对照：${narratives.join('、')}` : '',
+    `共 ${count} 镜${durations?.length === count ? `，逐镜时长：${durations.join('、')} 秒` : ''}；相邻镜不得复用相同 focus 或动作句式。`,
+    '',
+    '逐镜打磨清单（每镜都要核对并实际改写到位）：',
+    '1. 主题锚定：每镜 action 与 effect 都能看到主题或具体内容的物证，无空转、无偏题。',
+    '2. 因果硬链：本镜 cause 明确指出上一镜留下的哪一个具体结果引发本镜动作，不得无故切换场景、时间或情绪。',
+    '3. 内涵与转折：全片要有可感的内在矛盾与关键转折，以物件状态的前后对照表达命题，不靠说教或结尾点题。',
+    '4. 关键词正确运用：物件作动作承受者或陪衬；动作词化为真实可见行为；情绪/氛围词化为间距、留白、停驻与材质细节；关系词化为前后镜距离与呼应变化。',
+    '5. 无意义重复：全镜不得出现换皮重复的动作、句式、位置套话或同一物件反复摆放；至少让 3 件不同物件承担不同叙事作用。',
+    '6. 文学性：白描、留白、以物载情，长短句随单镜时长变化；禁止「位置被确认」「清晰可辨」「间距清楚」「边角与接缝」等机械措辞。',
+    '7. 物理与时长：固定建筑与路面不可被推挪或倾倒，水面只可写涟漪与倒影；短镜动作简洁，长镜才补一处细节。',
+    '8. 严格只输出一个 JSON 对象，结构必须与草稿一致：{"logline":"...","acts":[{"summary":"..."}×4],"beats":[{"focus":"...","supporting":"...","action":"...","effect":"...","cause":"..."}×' + count + ']}',
+    '',
+    '上一轮剧本草稿：',
+    JSON.stringify(current),
+  ].filter(Boolean).join('\n')
+}
+
 export async function requestScriptFromModel(
   config: ScriptModelConfig,
   userPrompt: string,

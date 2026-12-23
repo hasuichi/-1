@@ -87,7 +87,7 @@ export default function InputPage({ onSuccess }: Props) {
   const [selectedSuggestions, setSelectedSuggestions] = useState<string[]>([])
   const [enrichSuggestions, setEnrichSuggestions] = useState(false)
   const [scriptModelConfig, setScriptModelConfig] = useState<ScriptModelConfig>(() => loadScriptModelConfig())
-  const [scriptModelOpen, setScriptModelOpen] = useState(false)
+  const [scriptModelOpen, setScriptModelOpen] = useState(() => !scriptModelConfig.apiKey.trim())
   const suggestionAbortRef = useRef<AbortController | null>(null)
   const seenKeywordsRef = useRef<string[]>([])
   const lastRefreshRef = useRef(0)
@@ -331,6 +331,11 @@ export default function InputPage({ onSuccess }: Props) {
     }
     if (selectedSuggestions.length > maxSuggestionPicks) {
       setError(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
+      return
+    }
+    if (!scriptModelConfig.enabled || !scriptModelConfig.apiKey.trim() || !scriptModelConfig.model.trim()) {
+      setScriptModelOpen(true)
+      setError('剧本必须由外接模型打磨生成：请启用外接模型并填写接口地址、模型名称与 API Key')
       return
     }
 
@@ -874,9 +879,9 @@ export default function InputPage({ onSuccess }: Props) {
                   className="mt-0.5 accent-primary"
                 />
                 <span className="text-xs text-slate-200 leading-relaxed">
-                  <span className="font-semibold">外接模型优化剧本（可选）</span>
+                  <span className="font-semibold">外接模型打磨剧本（必需）</span>
                   <span className="block text-muted mt-0.5">
-                    接入 OpenAI 兼容接口撰写更完整的发展线与内部逻辑，失败或超时自动降级为内置剧本引擎
+                    必须由 OpenAI 兼容接口完成「构思 → 逐镜打磨」两轮剧本生成；接口不可用时明确报错，不降级为本地剧本
                   </span>
                 </span>
               </label>

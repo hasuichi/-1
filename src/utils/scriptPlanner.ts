@@ -2,7 +2,7 @@ import type { GenerateParams, ShotSize } from '../types'
 import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematography'
 import { isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
 import {
-  buildThemeSupplementPool, classifyKeywordAngle, isElementRelevant, isNearDuplicate, splitKeywords,
+  buildThemeSupplementPool, classifyKeywordAngle, deriveAnchoredKeywords, isElementRelevant, isNearDuplicate, splitKeywords,
   type KeywordAngle,
 } from './suggestions'
 import {
@@ -27,6 +27,7 @@ import { buildDramaticSpine, keywordUsage } from './narrativeSpine'
 import type { ResearchBundle } from './scriptResearch'
 import type { VideoCategoryProfile } from './videoCategories'
 import {
+  buildModelPolishPrompt,
   buildModelPrompt,
   parseModelScript,
   requestScriptFromModel,
@@ -1222,6 +1223,7 @@ function mergeModelScript(
   const hasCharacter = (params.hasCharacter ?? true)
   const allowedItems = new Set([
     analysis.coreObject, ...analysis.specificItems, ...selected, ...analysis.props,
+    ...deriveAnchoredKeywords(params.theme, analysis.coreObject, analysis.coreAction, params.specificContent, params.mood),
   ])
   if (model.beats?.length !== base.beats.length) return base
 
@@ -1254,18 +1256,22 @@ function mergeModelScript(
     const grounded = `${action}${effect}`.includes(focus) || `${action}${effect}`.includes(supporting)
     const adopt = action && effect && grounded && (themeRelated(action, analysis) || themeRelated(effect, analysis))
     return adopt
-      ? { ...beat, focus, supporting, action, effect, cause: beat.cause, goal: beat.goal, consequence: beat.consequence, themeBeat: '' }
+      ? { ...beat, focus, supporting, action, effect, spineDriven: true }
       : beat
   })
 
-  // 采纳模型后重新串行因果链与主题落实句，保持前后承接
+  // 采纳模型后重新串行因果链；优先采用模型自己写出的因果句，缺失时承接上一镜的真实结果
   const chained = beats.map((b, i) => {
     const prev = i > 0 ? beats[i - 1] : undefined
-    const cause = !prev
-      ? `开篇在${analysis.setting}中确立${b.focus}与${analysis.coreObject}的位置`
-      : `承接上镜${prev.focus}的结果：${prev.consequence}`
+    const modelCause = model.beats?.[i]?.cause
+    const cause = modelCause && modelCause.length >= 10 && modelCause.length <= 120 &&
+      !SCRIPT_FORBIDDEN.test(modelCause) && (hasCharacter || !PERSON_TRACE_PATTERN.test(modelCause))
+      ? modelCause
+      : !prev
+        ? `${b.focus}在${analysis.setting}中显露，${analysis.coreAction}由此起头`
+        : `承接上一刻：${prev.effect}，${b.focus}成为这一刻的落点`
     const body = `${b.action}${b.effect}`
-    const themeBeat = (!body.includes(analysis.coreObject) || !body.includes(analysis.coreAction))
+    const themeBeat = b.spineDriven ? '' : (!body.includes(analysis.coreObject) || !body.includes(analysis.coreAction))
       ? `${analysis.coreObject}在${analysis.setting}中保持原位，围绕${analysis.coreAction}的动作在${b.focus}旁继续`
       : ''
     return { ...b, cause, themeBeat }
@@ -1455,7 +1461,7 @@ function polishScriptPlan(
   })
 }
 
-// 异步剧本构建入口：本地剧本 → 可选外接模型增强 → 多轮静默打磨，剧本过程与结果不对外展示
+// 异步剧本构建入口：必须使用外接模型构思并逐镜打磨，两阶段均失败则明确报错，不静默回退本地剧本
 export async function buildScriptPlanAsync(
   params: GenerateParams,
   analysis: ThemeAnalysis,
@@ -1469,26 +1475,65 @@ export async function buildScriptPlanAsync(
   research?: ResearchBundle,
   durations?: number[]
 ): Promise<ScriptPlan> {
+  if (!modelConfig?.enabled || !modelConfig.apiKey?.trim() || !modelConfig.model?.trim()) {
+    throw new Error('请先在「外接剧本模型」中填写 API Key 与模型名称，剧本必须由外接模型打磨生成')
+  }
   let plan = buildScriptPlan(params, analysis, category, count, arcs, selected, research?.nouns || [], durations)
-  if (modelConfig?.enabled && modelConfig.apiKey && modelConfig.model) {
-    const prompt = buildModelPrompt(params, analysis, category, count, arcs, selected, research, durations)
-    // 优先外接模型；首次请求失败时重试一次，仍不可用才静默回退本地剧本
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (signal?.aborted) break
-      try {
-        onStage?.(attempt === 0 ? '正在由外接模型构思剧本' : '正在重试外接模型剧本生成')
-        const raw = await requestScriptFromModel(modelConfig, prompt, signal)
-        const model = parseModelScript(raw)
-        if (model?.beats?.length) {
-          plan = mergeModelScript(plan, model, analysis, params, selected)
-          break
-        }
-      } catch {
-        // 网络抖动或临时超时：再试一次，仍失败则不阻塞生成
+
+  // 阶段一：外接模型构思剧本（失败重试一次）
+  const draftPrompt = buildModelPrompt(params, analysis, category, count, arcs, selected, research, durations)
+  let draftOk = false
+  let lastError = ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) throw new Error('已取消生成')
+    try {
+      onStage?.(attempt === 0 ? '正在由外接模型构思剧本' : '正在重试外接模型剧本构思')
+      const raw = await requestScriptFromModel(modelConfig, draftPrompt, signal)
+      const model = parseModelScript(raw)
+      if (model?.beats?.length === count) {
+        plan = mergeModelScript(plan, model, analysis, params, selected)
+        draftOk = true
+        break
       }
+      lastError = '模型返回的镜头数与要求不一致'
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : '外接模型请求失败'
     }
   }
-  onStage?.('正在按剧本生成规则检查并修订逻辑与画面可行性')
+  if (!draftOk) throw new Error(`外接模型剧本构思失败：${lastError}（请检查接口地址、模型名称与 API Key）`)
+
+  // 阶段二：外接模型逐镜打磨（主题锚定、因果、关键词、文学性、无重复）
+  const polishPrompt = buildModelPolishPrompt(
+    {
+      logline: plan.logline,
+      acts: plan.acts.map(a => ({ summary: a.summary })),
+      beats: plan.beats.map(b => ({
+        focus: b.focus, supporting: b.supporting, action: b.action, effect: b.effect, cause: b.cause,
+      })),
+    },
+    params, analysis, category, count, selected, durations
+  )
+  let polishOk = false
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (signal?.aborted) throw new Error('已取消生成')
+    try {
+      onStage?.(attempt === 0 ? '正在由外接模型逐镜打磨剧本' : '正在重试外接模型剧本打磨')
+      const raw = await requestScriptFromModel(modelConfig, polishPrompt, signal)
+      const model = parseModelScript(raw)
+      if (model?.beats?.length === count) {
+        plan = mergeModelScript(plan, model, analysis, params, selected)
+        polishOk = true
+        break
+      }
+      lastError = '模型打磨返回的镜头数与要求不一致'
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : '外接模型打磨请求失败'
+    }
+  }
+  if (!polishOk) throw new Error(`外接模型剧本打磨失败：${lastError}（请检查模型额度或超时设置）`)
+
+  onStage?.('正在复核剧本规则与画面可行性')
   await new Promise<void>(resolve => setTimeout(resolve, 260))
+  // 本地规则仅作最终安全校验，不再替代外接模型重写剧本
   return polishScriptPlan(plan, analysis, params, selected, category.label)
 }
