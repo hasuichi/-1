@@ -93,7 +93,7 @@ export function buildInputSummary(
 ): string {
   return [
     `1. 主题：${params.theme}（核心对象：${analysis.coreObject}；核心行为：${analysis.coreAction}）`,
-    `2. 已选元素：${selected.length ? selected.join('、') : '无'}`,
+    `2. 关键词：${selected.length ? selected.join('、') : '无'}`,
     `3. 时长：${params.duration} 秒`,
     `4. 人物设置：${params.hasCharacter === false ? '无人物' : '有人物（数量尽量少）'}`,
     `5. 剧本类型：${categoryLabel}`,
@@ -156,7 +156,7 @@ export function analyzeElementRoles(
       included: true,
     }
     if (!isConcreteNoun(item)) {
-      return { ...base, included: false, reason: '非具体可入画物件，无法在画面中自然呈现，故不强行加入' }
+      return { ...base, included: false, reason: '属动作/情绪/氛围类叙事关键词，用于推动剧情与画面基调，不强行当作物件加入' }
     }
     if (!hasCharacter && PERSON_TRACE_PATTERN.test(item)) {
       return { ...base, included: false, reason: '当前为无人物设置，该元素含人物痕迹，与人物约束冲突，故不加入' }

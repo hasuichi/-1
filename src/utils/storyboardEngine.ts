@@ -23,7 +23,7 @@ import {
   type EditingEffect,
   type ThemeAnalysis,
 } from './cinematography'
-import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, isNearDuplicate } from './suggestions'
+import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, isNearDuplicate, splitKeywords } from './suggestions'
 import { isConcreteNoun } from './wordClass'
 import { sanitizeVisualDescription, visualSimilarity } from './visualSanity'
 import { buildScriptPlan, composeShotVisual, refreshScriptBeat, type ScriptPlan } from './scriptPlanner'
@@ -275,10 +275,11 @@ export function createDraftStoryboard(
   const now = Date.now()
   const recentEffects: string[] = []
 
-  // 用户选中的建议事物必须出现在脚本中；随机补充优先取「具体内容」中的具象名词，再从联网池补足
+  // 关键词不限名词：具象物件必须出现在脚本中；动作/情绪类关键词由剧本主线承接，不塞进物件槽位
   const selected = Array.from(new Set(selectedSuggestions.map(s => s.trim()).filter(Boolean)))
+  const { objects: objectKeywords } = splitKeywords(selected)
   const pool = suggestionPool && suggestionPool.length ? suggestionPool : [analysis.coreObject]
-  const baseElements = [analysis.coreObject, ...analysis.specificItems, ...selected, ...analysis.props]
+  const baseElements = [analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...analysis.props]
   const neededExtras = Math.min(24, Math.max(0, (enrichSuggestions ? Math.ceil(count * 1.25) : count) - new Set(baseElements).size))
   const associated = buildAssociatedElements(analysis, hasCharacter, neededExtras, seed)
   const extras = extraItems.length
@@ -295,13 +296,13 @@ export function createDraftStoryboard(
     )
   // 元素去重：剔除字面高度重叠的近义物件，避免「旧书箱 / 旧书箱盖」反复出镜
   const featuredItems: string[] = []
-  ;[analysis.coreObject, ...analysis.specificItems, ...selected, ...extras].forEach(item => {
+  ;[analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...extras].forEach(item => {
     if (isConcreteNoun(item) && !isNearDuplicate(item, featuredItems)) featuredItems.push(item)
   })
-  // 将必须出现的事物均匀分配到不同镜头，保证每个至少出现一次
+  // 将必须出现的具象物件均匀分配到不同镜头，保证每个至少出现一次
   const forcedPropByShot: Array<string | undefined> = Array.from({ length: count }, () => undefined)
-  selected.forEach((item, k) => {
-    const idx = Math.min(count - 1, Math.floor(((k + 0.5) * count) / Math.max(1, selected.length)))
+  objectKeywords.forEach((item, k) => {
+    const idx = Math.min(count - 1, Math.floor(((k + 0.5) * count) / Math.max(1, objectKeywords.length)))
     forcedPropByShot[idx] = item
   })
   analysis.specificItems.forEach((item, k) => {

@@ -16,7 +16,7 @@ import {
 } from './utils/storyboardEngine'
 import { buildScriptPlanAsync } from './utils/scriptPlanner'
 import { researchForScript, researchForStoryboard } from './utils/scriptResearch'
-import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras } from './utils/suggestions'
+import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, splitKeywords } from './utils/suggestions'
 
 export const MOCK_MODE = true                       // 改成 false 就切真实后端 /api/storyboard
 export const API_BASE = '/api'
@@ -49,8 +49,9 @@ async function generateWithQuality(
   // 随机补充元素在剧本阶段前确定，均匀进入剧本事件而非后期硬塞，避免元素反复与无意义堆叠
   const seedBase = `${params.theme}|${params.specificContent || ''}|${shotCount}|${params.generationSeed || 0}`
     .split('').reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261)
+  const { objects: objectKeywords } = splitKeywords(selected)
   const baseElements = Array.from(new Set([
-    analysis.coreObject, ...analysis.specificItems, ...selected, ...analysis.props,
+    analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...analysis.props,
   ]))
   const hasCharacter = params.hasCharacter !== false
   const extraPool = Array.from(new Set([

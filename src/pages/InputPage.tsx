@@ -6,7 +6,7 @@ import { VISUAL_STYLES, resolveStyleProfile } from '../utils/styleProfiles'
 import { VIDEO_CATEGORIES, resolveVideoCategory } from '../utils/videoCategories'
 import { resolveRandomShotRange } from '../utils/storyboardEngine'
 import {
-  fetchWebSuggestionPool, getSuggestionRound, isValidCustomSuggestion, totalSuggestionRounds,
+  fetchWebSuggestionPool, getSuggestionRound, isValidKeyword, totalSuggestionRounds,
 } from '../utils/suggestions'
 import { analyzeThemeDetailed } from '../utils/cinematography'
 import { DEFAULT_SCRIPT_MODEL, loadScriptModelConfig, saveScriptModelConfig } from '../utils/scriptModel'
@@ -106,7 +106,7 @@ export default function InputPage({ onSuccess }: Props) {
 
   const activeProfile = resolveStyleProfile(style, customStyle)
 
-  // 内容建议：完全由联网检索产生，按主题强相关过滤；按轮次展示，换一个不重复，全部展示后从第一轮循环
+  // 关键词：由联网检索产生，按主题相关过滤；不限名词（可为动作、情绪、氛围、物件）；按轮次展示
   const themeCore = analyzeThemeDetailed(theme, mood, specificContent)
   const suggestionPool = webSuggestionPool
   const suggestionRounds = totalSuggestionRounds(suggestionPool)
@@ -114,7 +114,7 @@ export default function InputPage({ onSuccess }: Props) {
   const maxSuggestionPicks = Math.max(1, Math.min(12, Math.floor(maxShotsByDuration / 2)))
   const customAddedThisRoundCount = customAddedThisRound.length
   const roundItems = [...baseRoundItems, ...customAddedThisRound]
-  const customSuggestionInvalid = customSuggestion.trim() !== '' && !isValidCustomSuggestion(customSuggestion)
+  const customSuggestionInvalid = customSuggestion.trim() !== '' && !isValidKeyword(customSuggestion)
   const cleanTheme = theme.trim()
 
   useEffect(() => {
@@ -137,7 +137,7 @@ export default function InputPage({ onSuccess }: Props) {
         if (controller.signal.aborted) return
         if (!pool.length) {
           setWebSuggestionPool([])
-          setSuggestionsError('联网未检索到与主题强相关的内容，请换一个更具体的主题或重试')
+          setSuggestionsError('联网未检索到与主题相关的关键词，请换一个更具体的主题或重试；也可以直接自行添加')
         } else {
           setWebSuggestionPool(pool)
           setSuggestionRound(0)
@@ -147,7 +147,7 @@ export default function InputPage({ onSuccess }: Props) {
       } catch {
         if (!controller.signal.aborted) {
           setWebSuggestionPool([])
-          setSuggestionsError('联网检索失败，请检查网络后重试')
+          setSuggestionsError('联网检索暂不可用，请检查网络后点「重新检索」；或直接自行添加关键词（无需联网）')
         }
       } finally {
         if (!controller.signal.aborted) setSuggestionsLoading(false)
@@ -177,7 +177,7 @@ export default function InputPage({ onSuccess }: Props) {
       return
     }
     if (selectedSuggestions.length >= maxSuggestionPicks) {
-      showToast(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个事物`)
+      showToast(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
       return
     }
     setSelectedSuggestions(prev => [...prev, item])
@@ -186,20 +186,20 @@ export default function InputPage({ onSuccess }: Props) {
 
   const addCustomSuggestion = () => {
     const val = customSuggestion.trim()
-    if (!isValidCustomSuggestion(val)) {
-      showToast('请输入 2–14 字的具体事物名称，勿含运镜或光线等描述')
+    if (!isValidKeyword(val)) {
+      showToast('请输入 2–16 字的关键词（可为物件、动作、情绪或氛围，勿含运镜、光线或检索噪声）')
       return
     }
     if (roundItems.includes(val)) {
-      showToast('本轮已存在该内容，可直接点选')
+      showToast('本轮已存在该关键词，可直接点选')
       return
     }
     if (selectedSuggestions.includes(val)) {
-      showToast('该内容已在已选列表中')
+      showToast('该关键词已在已选列表中')
       return
     }
     if (customAddedThisRoundCount >= maxSuggestionPicks) {
-      showToast(`每轮最多自行添加 ${maxSuggestionPicks} 个建议（与总体上限一致）`)
+      showToast(`每轮最多自行添加 ${maxSuggestionPicks} 个关键词（与总体上限一致）`)
       return
     }
     if (selectedSuggestions.length >= maxSuggestionPicks) {
@@ -288,12 +288,12 @@ export default function InputPage({ onSuccess }: Props) {
 
     if (selectedSuggestions.length === 0) {
       setError(suggestionsLoading
-        ? '正在联网检索内容建议，也可以直接自行添加后提交'
-        : '请至少选择或自行添加 1 个内容建议（自行添加无需联网检索）')
+        ? '正在联网检索关键词，也可以直接自行添加后提交'
+        : '请至少选择或自行添加 1 个关键词（自行添加无需联网检索）')
       return
     }
     if (selectedSuggestions.length > maxSuggestionPicks) {
-      setError(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个内容`)
+      setError(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
       return
     }
 
@@ -351,6 +351,140 @@ export default function InputPage({ onSuccess }: Props) {
       </header>
 
       <form onSubmit={handleSubmit} className="rounded-2xl bg-card border border-border p-5 sm:p-7 space-y-7">
+        <div>
+          <span className="block text-sm font-semibold mb-2.5">时长</span>
+          <div className="flex flex-wrap gap-2">
+            {DURATIONS.map(d => (
+              <button
+                key={String(d.value)}
+                type="button"
+                onClick={() => setDurationPreset(d.value)}
+                className={`px-3.5 py-2 rounded-full text-xs sm:text-sm transition-all ${pillClass(durationPreset === d.value)}`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+          <div
+            onClick={() => setDurationPreset('custom')}
+            className={`mt-3 flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm cursor-pointer transition-all ${
+              durationPreset === 'custom'
+                ? 'bg-primary/10 border border-primary/50 text-white'
+                : 'bg-black/30 border border-border text-muted'
+            }`}
+          >
+            <span>自定义</span>
+            <input
+              type="number"
+              min={6}
+              max={1800}
+              value={customDuration}
+              onFocus={() => setDurationPreset('custom')}
+              onChange={e => {
+                setCustomDuration(e.target.value)
+                setDurationPreset('custom')
+              }}
+              placeholder="6–1800"
+              className="w-24 rounded-lg bg-bg/80 border border-border px-2.5 py-1 text-center text-sm text-white placeholder:text-muted/50 focus:outline-none focus:border-primary/60"
+            />
+            <span>秒</span>
+          </div>
+          <p className="mt-2 text-[11px] text-muted">每镜时长不少于 2 秒，镜头数将按总时长自动约束。</p>
+          {customDurationInvalid && (
+            <div className="mt-1.5 text-xs text-red-400">自定义时长需为 6–1800 的整数</div>
+          )}
+        </div>
+
+        <div>
+          <span className="block text-sm font-semibold mb-2.5">镜头数量（可选 / 自定义 / 随机）</span>
+          <div className="flex flex-wrap gap-2">
+            {COUNT_MODES.map(m => (
+              <button
+                key={m.value}
+                type="button"
+                onClick={() => setShotCountMode(m.value)}
+                className={`px-4 py-2 rounded-full text-sm transition-all ${pillClass(shotCountMode === m.value)}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {shotCountMode === 'auto' && (
+            <p className="mt-2.5 text-xs text-muted">
+              根据时长智能分配镜头数：≤15s → 5 镜，≤30s → 8 镜，≤60s → 10 镜，时长越长镜头越从容；每镜不少于 2 秒（当前最多 {maxShotsByDuration} 镜）
+            </p>
+          )}
+
+          {shotCountMode === 'fixed' && (
+            <div className="mt-3 space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {COUNT_PRESETS.map(n => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setFixedCount(String(n))}
+                    className={`px-3 py-1.5 rounded-full text-xs transition-all ${pillClass(fixedCount === String(n))}`}
+                  >
+                    {n} 镜
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 text-sm text-muted">
+                <span>自定义固定</span>
+                <input
+                  type="number"
+                  min={3}
+                  max={80}
+                  value={fixedCount}
+                  onChange={e => setFixedCount(e.target.value)}
+                  className="w-24 rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
+                />
+                <span>镜（3–80，且不超过 {maxShotsByDuration} 镜以保证每镜 ≥2 秒）</span>
+              </div>
+            </div>
+          )}
+
+          {shotCountMode === 'random' && (
+            <div className="mt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2.5 text-sm text-muted">
+                <span>随机范围</span>
+                <input
+                  type="number"
+                  min={3}
+                  max={80}
+                  value={randomMin}
+                  onChange={e => setRandomMin(e.target.value)}
+                  className="w-20 rounded-lg bg-bg/80 border border-border px-2 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
+                />
+                <span>至</span>
+                <input
+                  type="number"
+                  min={3}
+                  max={80}
+                  value={randomMax}
+                  onChange={e => setRandomMax(e.target.value)}
+                  className="w-20 rounded-lg bg-bg/80 border border-border px-2 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
+                />
+                <span>镜（超出时长自动校正，每镜 ≥2 秒）</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const auto = resolveRandomShotRange({
+                    duration: durationPreset === 'custom' ? Number(customDuration) || 6 : durationPreset,
+                    randomMin: Number(randomMin.trim()), randomMax: Number(randomMax.trim()),
+                  })
+                  showToast(`实际将在 ${auto.min}–${auto.max} 镜内随机（不满足时长时自动校正，无需手动修改）`)
+                }}
+                className="text-xs text-primary hover:text-primary-2"
+              >
+                🎲 点击查看当前实际随机范围（不满足时长将自动校正）
+              </button>
+            </div>
+          )}
+        </div>
+
         <div>
           <div className="flex items-center justify-between gap-2 mb-2">
             <label htmlFor="theme" className="text-sm font-semibold">
@@ -419,13 +553,13 @@ export default function InputPage({ onSuccess }: Props) {
           <div className="rounded-2xl border border-primary/30 bg-primary/[0.05] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <span className="block text-sm font-semibold">内容建议</span>
+                <span className="block text-sm font-semibold">关键词</span>
                 <span className="text-[11px] text-muted">
                   {suggestionsLoading
-                    ? '正在联网检索与主题强相关的内容...'
+                    ? '正在联网检索与主题相关的关键词...'
                     : suggestionsError
-                      ? '联网检索未成功，可直接自行添加建议（无需联网）'
-                      : `联网检索 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 至少选 1 个必现内容，最多 ${maxSuggestionPicks} 个 · 每轮可自行添加最多 ${maxSuggestionPicks} 个（自动选中，无需联网）`}
+                      ? '联网检索未成功，可直接自行添加关键词（无需联网）'
+                      : `联网检索 · 第 ${suggestionRound % suggestionRounds + 1}/${suggestionRounds} 轮 · 关键词不限于名词（可为物件、动作、情绪、氛围）· 至少选 1 个，最多 ${maxSuggestionPicks} 个 · 每轮可自行添加最多 ${maxSuggestionPicks} 个（自动选中）`}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -455,7 +589,7 @@ export default function InputPage({ onSuccess }: Props) {
             {suggestionsLoading && (
               <div className="flex items-center gap-2 py-4 text-xs text-muted">
                 <span className="w-4 h-4 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
-                正在联网检索与主题强相关的事物与元素...
+                正在联网检索与主题相关的关键词...
               </div>
             )}
             {!suggestionsLoading && suggestionsError && (
@@ -473,7 +607,7 @@ export default function InputPage({ onSuccess }: Props) {
                       type="button"
                       onClick={() => toggleSuggestion(item)}
                       className={`px-3 py-1.5 rounded-full text-xs transition-all ${pillClass(active)}`}
-                      title={active ? '点击取消选择' : '点击设为脚本必现内容'}
+                      title={active ? '点击取消选择' : '点击设为脚本关键词'}
                     >
                       {active ? '✓ ' : '+ '}{item}
                     </button>
@@ -493,8 +627,8 @@ export default function InputPage({ onSuccess }: Props) {
                     addCustomSuggestion()
                   }
                 }}
-                maxLength={14}
-                placeholder={`本轮自行补充具体事物（2–14 字，自动选中，最多 ${maxSuggestionPicks} 个）`}
+                maxLength={16}
+                placeholder={`本轮自行补充关键词（2–16 字，可为物件/动作/情绪，自动选中）`}
                 className="flex-1 min-w-[180px] rounded-lg bg-bg/80 border border-border px-3 py-1.5 text-xs text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60"
               />
               <button
@@ -503,11 +637,11 @@ export default function InputPage({ onSuccess }: Props) {
                 disabled={!customSuggestion.trim()}
                 className="rounded-full bg-primary/15 border border-primary/40 px-3 py-1.5 text-xs text-blue-200 hover:bg-primary/25 disabled:opacity-40 transition-colors"
               >
-                ＋ 添加建议（{customAddedThisRoundCount}/{maxSuggestionPicks}）
+                ＋ 添加关键词（{customAddedThisRoundCount}/{maxSuggestionPicks}）
               </button>
             </div>
             {customSuggestionInvalid && (
-              <div className="text-[11px] text-amber-300">请填写具体事物名称，勿含运镜、光线或抽象评价</div>
+              <div className="text-[11px] text-amber-300">请填写 2–16 字关键词（物件、动作、情绪或氛围均可），勿含运镜、光线或检索噪声</div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
@@ -523,7 +657,7 @@ export default function InputPage({ onSuccess }: Props) {
                       onClick={() => setEnrichPromptOpen(true)}
                       className="text-[11px] text-primary hover:text-primary-2"
                     >
-                      {enrichSuggestions ? '已随机补充相关元素（点击修改）' : '仅使用所选事物（点击修改）'}
+                      {enrichSuggestions ? '已随机补充相关元素（点击修改）' : '仅使用所选关键词（点击修改）'}
                     </button>
                     <button
                       type="button"
@@ -541,50 +675,6 @@ export default function InputPage({ onSuccess }: Props) {
             </div>
           </div>
         )}
-
-        <div>
-          <span className="block text-sm font-semibold mb-2.5">时长</span>
-          <div className="flex flex-wrap gap-2">
-            {DURATIONS.map(d => (
-              <button
-                key={String(d.value)}
-                type="button"
-                onClick={() => setDurationPreset(d.value)}
-                className={`px-3.5 py-2 rounded-full text-xs sm:text-sm transition-all ${pillClass(durationPreset === d.value)}`}
-              >
-                {d.label}
-              </button>
-            ))}
-          </div>
-          <div
-            onClick={() => setDurationPreset('custom')}
-            className={`mt-3 flex flex-wrap items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm cursor-pointer transition-all ${
-              durationPreset === 'custom'
-                ? 'bg-primary/10 border border-primary/50 text-white'
-                : 'bg-black/30 border border-border text-muted'
-            }`}
-          >
-            <span>自定义</span>
-            <input
-              type="number"
-              min={6}
-              max={1800}
-              value={customDuration}
-              onFocus={() => setDurationPreset('custom')}
-              onChange={e => {
-                setCustomDuration(e.target.value)
-                setDurationPreset('custom')
-              }}
-              placeholder="6–1800"
-              className="w-24 rounded-lg bg-bg/80 border border-border px-2.5 py-1 text-center text-sm text-white placeholder:text-muted/50 focus:outline-none focus:border-primary/60"
-            />
-            <span>秒</span>
-          </div>
-          <p className="mt-2 text-[11px] text-muted">每镜时长不少于 2 秒，镜头数将按总时长自动约束。</p>
-          {customDurationInvalid && (
-            <div className="mt-1.5 text-xs text-red-400">自定义时长需为 6–1800 的整数</div>
-          )}
-        </div>
 
         <div>
           <span className="block text-sm font-semibold mb-2.5">画幅比例（{RATIOS.length} 种）</span>
@@ -710,96 +800,6 @@ export default function InputPage({ onSuccess }: Props) {
             placeholder="例如：紧张、压抑、温柔，可多行补充"
             className="w-full min-h-[72px] rounded-xl bg-bg/70 border border-border px-3.5 py-2.5 text-sm text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/25 resize-y leading-relaxed"
           />
-        </div>
-
-        <div>
-          <span className="block text-sm font-semibold mb-2.5">镜头数量（可选 / 自定义 / 随机）</span>
-          <div className="flex flex-wrap gap-2">
-            {COUNT_MODES.map(m => (
-              <button
-                key={m.value}
-                type="button"
-                onClick={() => setShotCountMode(m.value)}
-                className={`px-4 py-2 rounded-full text-sm transition-all ${pillClass(shotCountMode === m.value)}`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          {shotCountMode === 'auto' && (
-            <p className="mt-2.5 text-xs text-muted">
-              根据时长智能分配镜头数：≤15s → 5 镜，≤30s → 8 镜，≤60s → 10 镜，时长越长镜头越从容；每镜不少于 2 秒（当前最多 {maxShotsByDuration} 镜）
-            </p>
-          )}
-
-          {shotCountMode === 'fixed' && (
-            <div className="mt-3 space-y-3">
-              <div className="flex flex-wrap gap-1.5">
-                {COUNT_PRESETS.map(n => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setFixedCount(String(n))}
-                    className={`px-3 py-1.5 rounded-full text-xs transition-all ${pillClass(fixedCount === String(n))}`}
-                  >
-                    {n} 镜
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5 text-sm text-muted">
-                <span>自定义固定</span>
-                <input
-                  type="number"
-                  min={3}
-                  max={80}
-                  value={fixedCount}
-                  onChange={e => setFixedCount(e.target.value)}
-                  className="w-24 rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
-                />
-                <span>镜（3–80，且不超过 {maxShotsByDuration} 镜以保证每镜 ≥2 秒）</span>
-              </div>
-            </div>
-          )}
-
-          {shotCountMode === 'random' && (
-            <div className="mt-3 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2.5 text-sm text-muted">
-                <span>随机范围</span>
-                <input
-                  type="number"
-                  min={3}
-                  max={80}
-                  value={randomMin}
-                  onChange={e => setRandomMin(e.target.value)}
-                  className="w-20 rounded-lg bg-bg/80 border border-border px-2 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
-                />
-                <span>至</span>
-                <input
-                  type="number"
-                  min={3}
-                  max={80}
-                  value={randomMax}
-                  onChange={e => setRandomMax(e.target.value)}
-                  className="w-20 rounded-lg bg-bg/80 border border-border px-2 py-1.5 text-center text-sm text-white focus:outline-none focus:border-primary/60"
-                />
-                <span>镜（超出时长自动校正，每镜 ≥2 秒）</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const auto = resolveRandomShotRange({
-                    duration: durationPreset === 'custom' ? Number(customDuration) || 6 : durationPreset,
-                    randomMin: Number(randomMin.trim()), randomMax: Number(randomMax.trim()),
-                  })
-                  showToast(`实际将在 ${auto.min}–${auto.max} 镜内随机（不满足时长时自动校正，无需手动修改）`)
-                }}
-                className="text-xs text-primary hover:text-primary-2"
-              >
-                🎲 点击查看当前实际随机范围（不满足时长将自动校正）
-              </button>
-            </div>
-          )}
         </div>
 
         <div className="space-y-3 rounded-2xl bg-bg/40 border border-border p-4">
@@ -1009,10 +1009,10 @@ export default function InputPage({ onSuccess }: Props) {
       {enrichPromptOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
           <div className="w-full max-w-md rounded-2xl bg-card border border-primary/40 p-6 space-y-4 shadow-2xl">
-            <div className="text-base font-semibold text-white">是否由程序随机添加更多相关事物、元素？</div>
+            <div className="text-base font-semibold text-white">是否由程序随机补充更多相关物件、元素？</div>
             <p className="text-xs text-muted leading-relaxed">
-              你已选择「{selectedSuggestions.join('、')}」，这些事物将在脚本中必定出现。
-              程序可再随机补充若干强相关事物与元素，让画面更丰富；也可仅保留你选中的事物。
+              你已选择关键词「{selectedSuggestions.join('、')}」，其中具象物件将在脚本中必定出现，动作/情绪类关键词将融入剧情推进与画面基调。
+              程序可再随机补充若干主题相关的具象物件与元素，让画面更丰富；也可仅保留你选中的关键词对应的物件。
             </p>
             <div className="flex flex-col gap-2">
               <button
@@ -1024,18 +1024,18 @@ export default function InputPage({ onSuccess }: Props) {
                 }}
                 className="w-full btn-gradient rounded-xl py-2.5 text-sm"
               >
-                是，随机补充更多相关事物与元素
+                是，随机补充更多相关物件与元素
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setEnrichSuggestions(false)
                   setEnrichPromptOpen(false)
-                  showToast('将仅使用你选中的事物')
+                  showToast('将仅使用你选中的关键词')
                 }}
                 className="w-full rounded-xl bg-black/30 border border-border py-2.5 text-sm text-slate-200 hover:bg-black/45 transition-colors"
               >
-                否，仅使用我选中的事物
+                否，仅使用我选中的关键词
               </button>
             </div>
           </div>

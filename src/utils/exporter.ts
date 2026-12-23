@@ -17,7 +17,7 @@ export function toMarkdown(sb: Storyboard): string {
     `- 画幅比例：${m.aspectRatio}`,
     `- 视频分类：${m.videoCategory || '电影'}`,
     `- 画面主体：${m.hasCharacter ? '有人物（默认生成台词）' : '无人物（纯景物与物件）'}`,
-    `- 必现事物建议：${m.selectedSuggestions?.length ? m.selectedSuggestions.join('、') : '无'}${m.enrichSuggestions ? '（已随机补充相关元素）' : ''}`,
+    `- 关键词：${m.selectedSuggestions?.length ? m.selectedSuggestions.join('、') : '无'}${m.enrichSuggestions ? '（已随机补充相关元素）' : ''}`,
     `- 视觉风格：${m.style}${m.customStyle ? `（${m.customStyle}）` : ''}`,
     `- 情绪基调：${m.mood || '未指定'}`,
     `- 镜头数量：${sb.shots.length}`,

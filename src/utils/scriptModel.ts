@@ -2,7 +2,7 @@ import type { GenerateParams, ScriptModelConfig } from '../types'
 import type { Arc, ThemeAnalysis } from './cinematography'
 import type { VideoCategoryProfile } from './videoCategories'
 import { SCRIPT_RULES_TEXT, analyzeElementRoles, listAssumptions } from './scriptRules'
-import { isElementRelevant } from './suggestions'
+import { isElementRelevant, splitKeywords } from './suggestions'
 
 export type { ScriptModelConfig } from '../types'
 
@@ -132,6 +132,7 @@ export function buildModelPrompt(
   durations?: number[]
 ): string {
   const hasCharacter = params.hasCharacter ?? true
+  const { objects: objectKeywords, narratives: narrativeKeywords } = splitKeywords(selected)
   const lines = [
     `主题（全片唯一核心）：${analysis.subject}`,
     `核心对象：${analysis.coreObject}`,
@@ -140,13 +141,16 @@ export function buildModelPrompt(
     `视频分类：${category.label}（${category.structureHint}）`,
     `画面主体：${hasCharacter ? `有人物，人物形象为「${analysis.subjectLook}」，人物与道具须跨镜统一` : '无人物，全程只出现具体景物与物件，不得出现任何人物、人脸、手部或人形痕迹'}`,
     `可用具象物件池：${Array.from(new Set([
-      analysis.coreObject, ...analysis.specificItems, ...selected, ...(params.extraItems || []),
+      analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...(params.extraItems || []),
       ...[...(research?.nouns || []), ...analysis.props]
         .filter(item => isElementRelevant(item, analysis, hasCharacter)),
     ])).slice(0, 30).join('、')}`,
     params.specificContent ? `具体内容要求（优先级仅次于主题，必须逐镜落实）：${params.specificContent}` : '',
+    narrativeKeywords.length
+      ? `叙事关键词（动作/情绪/氛围/关系，用于推动剧情、节奏与画面基调，不得当作物件名或人物对白口号）：${narrativeKeywords.join('、')}`
+      : '',
     selected.length
-      ? `已选元素及其叙事作用（无法自然融入者不得强行加入）：${analyzeElementRoles(selected, analysis, params, count)
+      ? `关键词及其叙事作用（无法自然融入者不得强行加入）：${analyzeElementRoles(selected, analysis, params, count)
         .map(r => r.included ? `${r.element}（${r.role} · ${r.position}）` : `${r.element}（不加入：${r.reason}）`).join('；')}`
       : '',
     listAssumptions(params, analysis, category.label).length

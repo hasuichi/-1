@@ -1,7 +1,7 @@
 import type { GenerateParams, ShotSize } from '../types'
 import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematography'
 import { isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
-import { buildThemeSupplementPool, isElementRelevant, isNearDuplicate } from './suggestions'
+import { buildThemeSupplementPool, isElementRelevant, isNearDuplicate, splitKeywords } from './suggestions'
 import {
   analyzeElementRoles,
   auditScriptPlan,
@@ -644,8 +644,9 @@ export function buildScriptPlan(
   const hasCharacter = params.hasCharacter ?? true
   const seed = hashText(`${params.theme}|${params.specificContent || ''}|${count}|${params.style}|${params.videoCategory || ''}`) + (params.generationSeed || 0)
   const supplement = buildThemeSupplementPool(params.theme, analysis, hasCharacter)
-  // 用户明确选择、具体内容与已通过校验的补充元素直接保留；其余联网/规则物件必须通过主题相关与逻辑可行性校验
-  const trusted = Array.from(new Set([...selected, ...(params.extraItems || [])]))
+  // 关键词不限名词：具象物件进入焦点/陪衬池；动作、情绪与氛围词只作为剧情线索写入主线
+  const { objects: objectKeywords, narratives: narrativeKeywords } = splitKeywords(selected)
+  const trusted = Array.from(new Set([...objectKeywords, ...(params.extraItems || [])]))
   const userAnchored = [...analysis.specificItems, ...trusted]
   const autoPool = [...researchNouns, ...analysis.props, ...supplement]
     .filter(item => isElementRelevant(item, analysis, hasCharacter))
@@ -658,6 +659,7 @@ export function buildScriptPlan(
 
   const logline = `围绕「${params.theme}」，${analysis.coreObject}在${analysis.setting}中${analysis.coreAction}` +
     (analysis.specificContent ? `；具体内容要求：${analysis.specificContent}` : '') +
+    (narrativeKeywords.length ? `；叙事关键词（融入动作、情绪与画面基调，不作物件名）：${narrativeKeywords.join('、')}` : '') +
     `；叙事结构遵循「${category.label}」：${category.structureHint}`
 
   const acts: ScriptAct[] = (['opening', 'development', 'climax', 'ending'] as Arc[]).map(arc => {
