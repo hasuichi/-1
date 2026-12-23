@@ -3,8 +3,6 @@ import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSimilarity } from './visualSanity'
 
-export const SUGGESTIONS_PER_ROUND = 28
-
 // ---------- 联网检索产生关键词（不限名词，不使用本地泛化词库） ----------
 function cleanTitle(raw: string): string {
   return raw
@@ -159,9 +157,12 @@ export function extractWebSuggestions(
   coreObject: string,
   coreAction: string,
   specificContent = '',
-  mood = ''
+  mood = '',
+  exclude: string[] = [],
+  dedupeThreshold = 0.84
 ): string[] {
   const scored = new Map<string, number>()
+  const seen = new Set(exclude)
   for (const r of results) {
     const isWiki = /wikipedia\.org/.test(r.url)
     // 联想接口直接给短词；百科摘要只提取合规名词碎片，不截取任意汉字块
@@ -170,7 +171,7 @@ export function extractWebSuggestions(
       : [r.title]
     for (const raw of candidates) {
       const term = cleanTitle(raw)
-      if (!isValidKeyword(term) || scored.has(term)) continue
+      if (!isValidKeyword(term) || scored.has(term) || seen.has(term)) continue
       const score = keywordRelevance(term, theme, coreObject, coreAction, specificContent, mood)
       // 严格相关性：须命中具体内容锚、核心对象/行为，或至少两个主题有效双字锚
       if (score < 3 || unanchoredGenericProp(term, `${theme}${specificContent}`)) continue
@@ -183,45 +184,67 @@ export function extractWebSuggestions(
   const out: string[] = []
   for (const term of ranked) {
     // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
-    if (out.some(prev => visualSimilarity(term, prev) >= 0.84)) continue
+    if (out.some(prev => visualSimilarity(term, prev) >= dedupeThreshold)) continue
     out.push(term)
-    if (out.length >= 320) break
+    if (out.length >= 400) break
   }
   return out
 }
 
-// 多角度、不同词性的检索词矩阵：名词物件 / 动词动作 / 形容词情绪 / 场景空间 /
-// 关系互动 / 材质纹理 / 时间光线 / 感官细节，每次重新检索轮换角度顺序与模板变体
+// 多角度、不同词性的检索词矩阵：同时以主题与具体内容为锚点，覆盖
+// 物件名词 / 动作动词 / 情绪形容 / 场景空间 / 关系互动 / 材质纹理 / 时间光线 / 感官细节
+const ANGLE_GROUPS: Array<{ pos: string; patterns: string[] }> = [
+  { pos: '物件名词', patterns: ['{a} 道具', '{a} 器物', '{a} 配件', '{t} 常见物品'] },
+  { pos: '动作动词', patterns: ['{a} {coreAction}', '{t} {coreAction} 过程', '{a} 动作 变化', '{a} 正在做什么'] },
+  { pos: '情绪形容', patterns: ['{m} 氛围', '{t} 情绪 基调', '{m} 细节', '{a} 感受 形容'] },
+  { pos: '场景空间', patterns: ['{t} 场景 空间', '{a} 环境 地点', '{t} 背景 陈设', '{a} 所在位置'] },
+  { pos: '关系互动', patterns: ['{t} 关系 变化', '{a} 前后 对照', '{t} 呼应 连接', '{a} 距离 变化'] },
+  { pos: '材质纹理', patterns: ['{a} 材质 纹理', '{t} 表面 质感', '{a} 细节 局部', '{a} 边缘 轮廓'] },
+  { pos: '时间光线', patterns: ['{t} 光线 时间', '{a} 天气 季节', '{t} 时刻 光影', '{a} 明暗 对比'] },
+  { pos: '感官细节', patterns: ['{s}', '{a} 声音 细节', '{t} 气味 触感', '{a} 特写 局部'] },
+]
+
 export function buildSearchQueries(
   theme: string, coreObject: string, coreAction: string,
-  specificContent = '', mood = '', refreshIndex = 0
+  specificContent = '', mood = '', refreshIndex = 0, seen: string[] = []
 ): string[] {
   const t = theme.trim()
+  const spec = specificContent.trim().slice(0, 20)
   const anchor = (coreObject || t).trim()
   const m = mood.trim()
-  const spec = specificContent.trim().slice(0, 20)
-  const nounPhrases = extractNounPhrases(`${t} ${specificContent}`).slice(0, 3)
-  const groups: string[][] = [
-    [anchor, `${anchor} 道具`, `${t} 器物 清单`],
-    [`${anchor} ${coreAction}`.trim(), `${t} 动作 过程`, `${anchor} 正在做什么`],
-    [m ? `${anchor} ${m}` : `${t} 情绪 氛围`, m ? `${t} ${m} 氛围` : `${t} 基调 感受`, m ? `${m} 细节` : `${t} 气氛 形容`],
-    [`${t} 场景 空间`, `${anchor} 环境 地点`, `${t} 背景 陈设`],
-    [`${t} 关系 变化`, `${anchor} 前后 对照`, `${t} 呼应 连接`],
-    [`${anchor} 材质 纹理`, `${t} 表面 质感`, `${anchor} 细节 局部`],
-    [`${t} 光线 时间`, `${anchor} 天气 季节`, `${t} 时刻 光影`],
-    [spec || `${t} 声音 细节`, `${anchor} 声音 触感`, `${t} 气味 特写`],
-  ]
-  const q: string[] = [t, ...nounPhrases]
-  const offsets = ['细节', '状态', '变化', '局部', '痕迹', '轮廓']
-  // 每组 3 个模板全部纳入，组内顺序按 refreshIndex 轮转，保证单次检索量大幅扩大且每次角度组合不同
-  for (let g = 0; g < groups.length; g++) {
-    const group = groups[(g + refreshIndex) % groups.length]
-    for (let k = 0; k < group.length; k++) {
-      q.push(group[(k + refreshIndex) % group.length])
+  const themeNouns = extractNounPhrases(t).slice(0, 2)
+  const specNouns = extractNounPhrases(spec).slice(0, 2)
+  // 主题与具体内容的具象名词共同作为检索锚，避免只围绕主题空转
+  const anchors = Array.from(new Set([anchor, ...specNouns, ...themeNouns])).filter(Boolean)
+  const fill = (pattern: string, a: string) => pattern
+    .replace('{a}', a || t)
+    .replace('{t}', t)
+    .replace('{s}', spec || `${t} 声音 细节`)
+    .replace('{coreAction}', coreAction || t)
+    .replace('{m}', m || `${t} 情绪`)
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const q: string[] = [t, ...(spec ? [spec] : []), ...specNouns, ...themeNouns]
+  if (m) q.push(`${anchor} ${m}`)
+  // 每个角度按 refreshIndex 轮换模板与锚点，保证单次覆盖面大且多次检索不重复
+  for (let g = 0; g < ANGLE_GROUPS.length; g++) {
+    const group = ANGLE_GROUPS[(g + refreshIndex) % ANGLE_GROUPS.length]
+    for (let k = 0; k < 2; k++) {
+      const pattern = group.patterns[(refreshIndex * 2 + g + k) % group.patterns.length]
+      const a = anchors[(refreshIndex + g + k) % anchors.length]
+      q.push(fill(pattern, a))
     }
   }
+  // 从已检索词派生新检索词，打破重复检索陷入同一批联想结果的问题
+  const offsets = ['细节', '状态', '变化', '局部', '痕迹', '轮廓', '前后', '对照']
   q.push(`${anchor} ${offsets[Math.abs(refreshIndex) % offsets.length]}`)
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 30)
+  if (seen.length) {
+    const s1 = seen[Math.abs(refreshIndex * 2) % seen.length]
+    const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
+    q.push(`${s1} 相关`, `${anchor} ${s2} 细节`)
+  }
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 28)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
@@ -236,15 +259,16 @@ export async function fetchWebSuggestionPool(
   refreshIndex = 0,
   exclude: string[] = []
 ): Promise<string[]> {
-  const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex)
+  const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude)
   const collected: SearchResult[] = []
   let succeeded = 0
-  const batchSize = 6
+  const batchSize = 8
   for (let start = 0; start < queries.length; start += batchSize) {
     if (signal?.aborted) return []
     const batch = queries.slice(start, start + batchSize)
+    // 百度 + 有道双源并发已覆盖多角度，省略不可达时耗时较长的维基兜底以保证检索速度
     const settled = await Promise.allSettled(
-      batch.map((q, k) => searchWebMultiSource(q, signal, start + k === 0))
+      batch.map(q => searchWebMultiSource(q, signal))
     )
     let batchSucceeded = false
     settled.forEach(item => {
@@ -259,10 +283,16 @@ export async function fetchWebSuggestionPool(
   }
   // 全部查询均失败：交由上层提示联网检索失败并重试，不退回本地词库
   if (succeeded === 0) throw new Error('联网检索失败')
-  const pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood)
+  // 新词不足时放宽字面去重，确保多次重新检索仍可产出不同关键词
+  let pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.84)
+  if (pool.length < 12 && exclude.length) {
+    pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent, mood, exclude, 0.94)
+  }
   const seen = new Set(exclude)
-  // 主题核心对象优先（仅首次），确保与主题最直接相关；关键词不限名词
-  const head = refreshIndex === 0 ? [coreObject, theme].filter(isValidKeyword) : []
+  // 主题与具体内容核心名词优先（仅首次），确保关键词同时参考两者
+  const head = refreshIndex === 0
+    ? [coreObject, theme, ...extractNounPhrases(specificContent).slice(0, 2)].filter(isValidKeyword)
+    : []
   const rest = pool.filter(item => !head.includes(item) && !seen.has(item))
   // 按角度轮转交织，且起始角度随 refreshIndex 变化，每次检索都覆盖不同词性
   const buckets = groupKeywordsByAngle(rest)
@@ -276,10 +306,11 @@ export async function fetchWebSuggestionPool(
       if (item) { interleaved.push(item); remaining-- }
     }
   }
-  return Array.from(new Set([...head, ...interleaved]))
+  return Array.from(new Set([...head.filter(item => !seen.has(item)), ...interleaved]))
 }
 
-const SUGGESTION_ROUND_STEP = 14
+export const SUGGESTIONS_PER_ROUND = 32
+const SUGGESTION_ROUND_STEP = 16
 
 export function totalSuggestionRounds(pool: string[]): number {
   if (!pool.length) return 1

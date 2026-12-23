@@ -21,7 +21,7 @@ function fetchJsonp<T>(
   url: string,
   callbackParam: string,
   signal?: AbortSignal,
-  timeoutMs = 4500
+  timeoutMs = 2600
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) { reject(new Error('已取消')); return }
@@ -130,6 +130,18 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<Se
   throw lastError instanceof Error ? lastError : new Error('联网检索失败')
 }
 
+// 维基百科兜底源加短超时，避免海外接口不可达时拖慢整轮检索
+function searchWikipediaBounded(q: string, signal?: AbortSignal, timeoutMs = 2200): Promise<SearchResult[]> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  return searchWikipedia(q, controller.signal).finally(() => {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  })
+}
+
 // 多重网络检索：同一检索词并发汇聚多个独立来源，交叉验证相关性并扩大关键词覆盖
 export async function searchWebMultiSource(
   query: string,
@@ -138,8 +150,10 @@ export async function searchWebMultiSource(
 ): Promise<SearchResult[]> {
   const q = query.trim()
   if (!q) return []
-  const sources = [searchBaiduSuggest, searchYoudaoSuggest]
-  if (includeWikipedia) sources.push(searchWikipedia)
+  const sources: Array<(q: string, signal?: AbortSignal) => Promise<SearchResult[]>> = [
+    searchBaiduSuggest, searchYoudaoSuggest,
+  ]
+  if (includeWikipedia) sources.push(searchWikipediaBounded)
   const settled = await Promise.allSettled(sources.map(source => source(q, signal)))
   const merged: SearchResult[] = []
   const seen = new Set<string>()
