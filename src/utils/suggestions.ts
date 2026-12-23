@@ -4,7 +4,7 @@ import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSignature, visualSimilarity } from './visualSanity'
 import {
   activeDimensionsFor, buildLocalConceptNetwork, conceptDimensionOf, conceptRelevance,
-  detectConceptGenre, interleaveByConcept, requestConceptNetwork,
+  detectConceptGenre, interleaveByConcept, requestConceptNetwork, splitThemeFoci,
   ALL_CONCEPT_DIMENSIONS, type ConceptDimension, type ConceptNetwork,
 } from './conceptNetwork'
 import type { ScriptModelConfig } from '../types'
@@ -120,15 +120,27 @@ const CONCEPT_DIM_ANGLE: Record<ConceptDimension, KeywordAngle> = {
   '学习门槛与适合人群': 'concept', '传承与现代境遇': 'concept', '议题与提问': 'concept',
   '上位艺术类别': 'concept', '同类技艺与近邻': 'concept',
   '身体器官与机能': 'concept', '生理需求与本能': 'concept', '外文与别称': 'concept',
+  '意义与哲学': 'concept', '象征与神话': 'concept', '媒介与节目': 'concept',
+  '观念与审美行为': 'concept', '群体与集体情感': 'mood', '精神气质与态度': 'mood',
   '身心价值与审美': 'mood', '市井性格': 'mood', '特征': 'mood',
   '饮食与物产': 'object', '同类': 'object', '包含什么': 'object', '由什么组成': 'object',
-  '盛装器具': 'object', '饮水来源': 'object',
+  '盛装器具': 'object', '饮水来源': 'object', '生态层级与物种': 'object', '时令与意象': 'object',
   '在哪里': 'scene', '地理与地标': 'scene', '机构与场所': 'scene',
   '有什么经历': 'action', '与什么绑定': 'relation', '饮用方式': 'action', '行为风险与反应': 'action',
 }
 
+// 复合句主题中「自然 / 民族」类词的角度判定：抽象词与意象词不得当可搬动物件摆放
+const NATURE_CONCEPT =
+  /^(自然感|生命的意义|生命的形态|生机|生机勃勃|欣欣向荣|积极|积极向上|积极向上的态度|乐观|活力|快乐|活泼|力量|繁盛|生生不息|微笑|发现美的眼睛|哲学|环保|人与自然和谐相处|喜爱自然|生态系统|生态|食物链|人文|骄傲|自豪|自豪感|荣誉|团结|凝聚力|家国|集体|民族|民族自信|家国情怀|复兴|崛起|时代精神|大地女神|自然频道|纪录片)$/
+const NATURE_ACTION = /^(保护自然|发现|感受|思考|成长|冉冉升起|草木生长|万物复苏|欣赏|守护|生长|复苏|升起)$/
+const NATURE_OBJECT =
+  /^(大自然|人类|地球|动物|植物|草地|森林|海洋|羊|马|鸡|兔|朝阳|阳光|春天|夏天|河流|水源|大地|长城|黄河|长江|国旗|国歌|龙|人民|中国人|炎黄子孙|运动员)$/
+
 export function classifyKeywordAngle(term: string): KeywordAngle {
   const s = term.trim()
+  if (NATURE_CONCEPT.test(s)) return 'concept'
+  if (NATURE_ACTION.test(s)) return 'action'
+  if (NATURE_OBJECT.test(s)) return 'object'
   if (DRINK_CONCEPT.test(s)) return 'concept'
   if (DRINK_ACTION.test(s)) return 'action'
   if (DRINK_OBJECT.test(s)) return 'object'
@@ -386,7 +398,9 @@ export function buildSearchQueries(
     .replace(/\s+/g, ' ')
     .trim()
 
-  const q: string[] = [t, ...(spec ? [spec] : []), ...specNouns, ...themeNouns]
+  // 复合句主题：每个语义重心都作为独立检索锚，避免只围绕前半句或核心物件空转
+  const foci = splitThemeFoci(t).filter(f => f !== t)
+  const q: string[] = [t, ...foci, ...(spec ? [spec] : []), ...specNouns, ...themeNouns]
   if (m) q.push(`${anchor} ${m}`)
   // 每个角度取 4 条模板并按 refreshIndex 轮换顺序与锚点，单次检索量大幅扩大且每次角度组合不同
   for (let g = 0; g < ANGLE_GROUPS.length; g++) {
@@ -412,6 +426,10 @@ export function buildSearchQueries(
   const rotatedAll = [...active, ...restDims].map(dimShort)
   const rotated = [...rotatedAll.slice(refreshIndex % rotatedAll.length), ...rotatedAll.slice(0, refreshIndex % rotatedAll.length)]
   rotated.slice(0, 34).forEach((d, idx) => q.push(`${t} ${d}`, `${anchors[idx % anchors.length]} ${d}`));
+  foci.forEach((focus, fi) => {
+    const focusAnchors = [focus, ...extractNounPhrases(focus).slice(0, 2)]
+    focusAnchors.forEach(a => active.slice(fi * 3, fi * 3 + 10).forEach(d => q.push(`${a} ${dimShort(d)}`)))
+  });
   // 议题与提问类检索词，覆盖「来历 / 适合人群 / 传承 / 境遇 / 衍生作品 / 为什么 / 怎么」等概念短语
   [`${t} 的来历`, `${t} 的历史`, `${t} 什么人适合`, `${t} 为什么要${coreAction || t}`,
    `${t} 如何传承`, `${t} 在现代的境遇`, `${t} 衍生作品`, `${t} 相关文学作品`,
