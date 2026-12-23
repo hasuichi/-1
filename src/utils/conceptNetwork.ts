@@ -17,6 +17,83 @@ export const CONCEPT_DIMENSIONS_EXT = [
 export const ALL_CONCEPT_DIMENSIONS: readonly string[] = [...CONCEPT_DIMENSIONS, ...CONCEPT_DIMENSIONS_EXT]
 export type ConceptDimension = typeof ALL_CONCEPT_DIMENSIONS[number]
 
+// 从「汉堡 / 北京 / 弹古琴 / 喝」几组示例中提炼出的通用概念发散法：
+// 相关性不靠字面重合，而是沿「是什么 → 组成 → 近邻 → 场所 → 行为 → 特征 → 机理 → 价值 → 人文 → 引申 → 提问 → 别称」逐层追问
+export interface ExpansionMove {
+  id: string
+  question: string
+  dimensions: ConceptDimension[]
+  wordClasses: string
+  example: string
+}
+
+export const CONCEPT_EXPANSION_METHOD: ExpansionMove[] = [
+  { id: 'hypernym', question: '它属于什么、分成哪几类、上位概念是什么', dimensions: ['属于什么', '分类', '上位文化归属', '上位艺术类别'], wordClasses: '上位词、类别名', example: '汉堡→快餐/美式快餐；弹古琴→中国古典音乐/民乐' },
+  { id: 'composition', question: '由什么组成、包含什么、部件与器具是什么', dimensions: ['由什么组成', '包含什么', '制作与部件', '盛装器具', '身体器官与机能'], wordClasses: '部件、配料、材质、器具、器官', example: '汉堡→汉堡胚/番茄片/酸黄瓜；喝→杯子/瓶子/壶/嘴/舌头' },
+  { id: 'kin', question: '和什么是同类、近邻、可替换', dimensions: ['同类', '同类技艺与近邻', '饮食与物产', '饮水来源'], wordClasses: '同类名词、近邻行为', example: '汉堡→披萨/肉夹馍/冰淇淋；弹古琴→弹古筝；喝→奶茶/茶/井/河水' },
+  { id: 'place', question: '在哪里、来源地、场所、地标与机构', dimensions: ['在哪里', '地理与地标', '机构与场所', '饮水来源'], wordClasses: '地点、机构、地标、来源', example: '汉堡→麦当劳/美国；北京→故宫/胡同/天安门' },
+  { id: 'action', question: '围绕它发生什么动作、怎么用、怎么学、有什么风险', dimensions: ['有什么经历', '饮用方式', '技艺与技法', '行为风险与反应'], wordClasses: '动词、动作短语、风险反应', example: '喝→打水/泡茶/端水/倒水/舔/噎/吐；弹古琴→抚琴/怎么学弹古琴' },
+  { id: 'sense', question: '有什么特征、形状、味道、声音、感官意象与风土', dimensions: ['特征', '感官意象与典故', '市井性格', '方言与风土'], wordClasses: '形容词、感官词、典故、方言', example: '汉堡→美味/汉堡的形状；弹古琴→琴音/余音绕梁；北京→北京话/地道' },
+  { id: 'mechanism', question: '机理为何、身体如何参与、需要什么条件与门槛', dimensions: ['发声与机理', '身体器官与机能', '生理需求与本能', '学习门槛与适合人群'], wordClasses: '机理名词、器官、生理状态、门槛', example: '弹古琴→古琴发声原理/手指灵活；喝→消化系统/干/渴/饥渴' },
+  { id: 'value', question: '有什么价值、审美、代表什么、与什么绑定', dimensions: ['代表什么', '与什么绑定', '身心价值与审美', '文化内涵', '城市职能与象征'], wordClasses: '价值词、审美词、象征词', example: '弹古琴→陶冶情操/高雅；喝→健康/生命/能量/营养；北京→政治中心/文化中心' },
+  { id: 'culture', question: '有什么历史、人物、经典作品、节目与衍生', dimensions: ['历史沿革', '人物与作家', '经典文学与作品', '戏曲与艺术', '当代节目与衍生作品', '城市发展与变迁'], wordClasses: '人名、书名、节目名、历史事件', example: '北京→老舍/《我与地坛》/节目《故宫来了》；弹古琴→《琴师》' },
+  { id: 'extension', question: '可以由什么引申、可以引申出什么、如何传承', dimensions: ['可以由什么引申', '可以引申出什么', '传承与现代境遇', '拆解后的内涵'], wordClasses: '抽象概念、时代议题', example: '汉堡→快餐文化/美国文化；弹古琴→古琴在现代的境遇/古琴如何传承' },
+  { id: 'question', question: '人们会问什么（为什么/怎么/谁/什么时候/什么人适合/不…）', dimensions: ['议题与提问'], wordClasses: '议题短语、问句、否定式', example: '为什么要弹古琴/什么人适合弹古琴/怎么喝/喝什么好/为什么喝/不喝/你喝/我喝' },
+  { id: 'crosslingual', question: '外文名、别称、简称与单字概念', dimensions: ['外文与别称', '属于什么'], wordClasses: '外文词、别称、单字', example: '喝→drink/饮；水/茶/嘴/牙/壶/井/鱼/干/渴' },
+]
+
+export type ConceptGenre = 'place' | 'craft' | 'food' | 'action' | 'object' | 'abstract'
+
+// 按主题性质激活最相关的发散维度，避免所有主题都只围绕核心物件打转
+export function detectConceptGenre(theme: string, specificContent = ''): ConceptGenre {
+  const text = `${theme} ${specificContent}`
+  if (/北京|上海|广州|城市|故宫|胡同|古镇|故乡|家乡|地域|国家|首都|省|街|村|镇/.test(text)) return 'place'
+  if (/弹|奏|画|写|书法|茶道|琴|棋|舞|唱|技艺|工艺|制作|修复|传承|学习/.test(text)) return 'craft'
+  if (/吃|喝|饮|食|餐|汉堡|茶|咖啡|面|饭|菜|酒|汤|奶茶|烹饪|烘焙/.test(text)) return 'food'
+  if (/^[^，。]{1,6}(喝|吃|跑|走|等|找|修|读|看|听|写|弹|送|别|想|哭|笑)$|动作|行为|过程/.test(text)) return 'action'
+  if (/爱|孤独|时间|记忆|梦|自由|希望|失落|成长|告别|情绪|意义|生命|健康|本能/.test(text)) return 'abstract'
+  return 'object'
+}
+
+export function activeDimensionsFor(genre: ConceptGenre): ConceptDimension[] {
+  const focus = new Set<ConceptDimension>([
+    '属于什么', '分类', '由什么组成', '包含什么', '同类', '在哪里', '有什么经历',
+    '特征', '拆解后的内涵', '文化内涵', '代表什么', '与什么绑定',
+    '可以引申出什么', '议题与提问', '外文与别称',
+  ])
+  if (genre === 'place') {
+    ['上位文化归属', '历史沿革', '地理与地标', '机构与场所', '方言与风土', '饮食与物产',
+      '人物与作家', '经典文学与作品', '戏曲与艺术', '当代节目与衍生作品',
+      '城市职能与象征', '城市发展与变迁', '市井性格'].forEach(d => focus.add(d as ConceptDimension))
+  } else if (genre === 'craft') {
+    ['同类技艺与近邻', '技艺与技法', '制作与部件', '发声与机理', '学习门槛与适合人群',
+      '感官意象与典故', '上位艺术类别', '身心价值与审美', '传承与现代境遇',
+      '人物与作家', '经典文学与作品', '当代节目与衍生作品'].forEach(d => focus.add(d as ConceptDimension))
+  } else if (genre === 'food') {
+    ['饮食与物产', '饮水来源', '盛装器具', '身体器官与机能', '生理需求与本能',
+      '饮用方式', '行为风险与反应', '感官意象与典故', '与什么绑定'].forEach(d => focus.add(d as ConceptDimension))
+  } else if (genre === 'action') {
+    ['饮用方式', '身体器官与机能', '生理需求与本能', '行为风险与反应',
+      '盛装器具', '学习门槛与适合人群', '身心价值与审美'].forEach(d => focus.add(d as ConceptDimension))
+  } else if (genre === 'abstract') {
+    ['身心价值与审美', '生理需求与本能', '传承与现代境遇', '感官意象与典故',
+      '人物与作家', '经典文学与作品', '可以由什么引申'].forEach(d => focus.add(d as ConceptDimension))
+  }
+  return ALL_CONCEPT_DIMENSIONS.filter(d => focus.has(d as ConceptDimension)) as ConceptDimension[]
+}
+
+// 通用锚定提问短语：任何主题都安全成立，且只由主题自身派生，不臆造木质门等无关物件
+const UNIVERSAL_PROBES: Array<[string, ConceptDimension]> = [
+  ['的来历', '拆解后的内涵'], ['的种类', '分类'], ['属于什么', '属于什么'],
+  ['由什么组成', '由什么组成'], ['包含什么', '包含什么'], ['和什么是同类', '同类'],
+  ['在哪里', '在哪里'], ['有什么特征', '特征'], ['有什么经历', '有什么经历'],
+  ['有什么文化内涵', '文化内涵'], ['代表什么', '代表什么'], ['与什么绑定', '与什么绑定'],
+  ['可以由什么引申', '可以由什么引申'], ['可以引申出什么', '可以引申出什么'],
+  ['怎么', '议题与提问'], ['为什么', '议题与提问'], ['谁', '议题与提问'],
+  ['什么人适合', '学习门槛与适合人群'], ['在现代的境遇', '传承与现代境遇'],
+  ['如何传承', '传承与现代境遇'], ['的故事', '拆解后的内涵'], ['的文化', '文化内涵'],
+]
+
 export interface ConceptTerm {
   term: string
   dimension: ConceptDimension
@@ -189,20 +266,27 @@ export function buildLocalConceptNetwork(
       list.forEach(t => add(t, dim, `${core}在「${dim}」维度上的常见关联`))
     }
   }
-  // 任何主题都具备的「拆解后的内涵」维度：来历/种类/形状/味道/样子等概念短语
-  const conceptPhrases = [
-    `${core}的来历`, `${core}的种类`, `${core}的形状`, `${core}的味道`,
-    `${core}的样子`, `${core}的做法`, `${core}的故事`, `${core}的文化`,
-  ]
-  conceptPhrases.forEach(t => add(t, '拆解后的内涵', `对「${core}」的概念拆解与延伸提问`))
+  // 通用发散法兜底：任何主题都沿「分类/组成/同类/场所/特征/经历/内涵/代表/绑定/引申」逐维追问，
+  // 且只由主题自身派生短语，绝不臆造主题未提及的物件
+  const anchor = (specificContent.trim() || core).replace(
+    /^(修复|修补|寻找|制作|弹|喝|吃|读|看|等|一只|一个|一次|一场|一把|一盏|一段|一份)+/g, ''
+  ).slice(0, 8) || core
+  const safeProbes = UNIVERSAL_PROBES.filter(([suffix]) => !/^(怎么|为什么|谁|什么人适合|在现代的境遇|如何传承)$/.test(suffix))
+  safeProbes.forEach(([suffix, dim]) => {
+    if (!activeDimensionsFor(detectConceptGenre(theme, specificContent)).includes(dim)) return
+    add(`${anchor}${suffix}`, dim, `按「${dim}」维度对「${core}」作概念追问`)
+  })
   return { core, terms, source: 'local' }
 }
 
 const CONCEPT_SYSTEM_PROMPT = `你是资深概念语义分析师、文化研究者与分镜编剧顾问。
 你的任务不是做字面拆词，而是围绕给定主题建立「概念语义网络」，找出所有与它在语义、类属、组成、场景、文化、历史、人物作品、技艺机理、审美价值与引申上强相关的关键词。
 
-必须严格覆盖以下全部维度（基础 14 维 + 细化 23 维），每个维度给 2–6 个词：
+必须严格覆盖以下全部 ${ALL_CONCEPT_DIMENSIONS.length} 个维度（基础 14 维 + 细化 30 维），每个维度给 2–6 个词：
 ${ALL_CONCEPT_DIMENSIONS.join('、')}
+
+通用发散方法（按此顺序逐层追问，适用于任意主题，不限于下列示例）：
+${CONCEPT_EXPANSION_METHOD.map(m => `- ${m.question}【${m.dimensions.join('/')}｜${m.wordClasses}｜例：${m.example}】`).join('\n')}
 
 硬性要求：
 1. 相关性看语义关系，不看字面重合。例如「汉堡」的强相关词包括：汉堡胚、番茄片、酸黄瓜、麦当劳、肯德基、快餐、炸鸡、薯条、可乐、美味、吃汉堡、汉堡的来历、汉堡的种类、鸡肉汉堡、牛肉汉堡、汉堡的形状、汉堡的味道、汉堡的样子、汉堡店、披萨、肉夹馍、美国、冰淇淋。
@@ -243,7 +327,8 @@ export async function requestConceptNetwork(
             `主题：${theme}`,
             specificContent ? `具体内容：${specificContent}` : '',
             mood ? `情绪基调：${mood}` : '',
-            `请按全部 ${ALL_CONCEPT_DIMENSIONS.length} 个维度输出完整概念语义网络 JSON，覆盖上位文化归属、历史沿革、地标机构、人物作品、衍生节目、技艺机理、审美价值与议题提问。`,
+            `主题类型：${detectConceptGenre(theme, specificContent)}；优先展开维度：${activeDimensionsFor(detectConceptGenre(theme, specificContent)).join('、')}。`,
+            `请按通用发散法（属于什么→组成→同类→场所→行为→特征→机理→价值→人文→引申→提问→别称）逐层追问，输出全部 ${ALL_CONCEPT_DIMENSIONS.length} 个维度的完整概念语义网络 JSON，尤其不要遗漏零字面重合的强相关词、人物作品、议题提问与单字/外文词。`,
           ].filter(Boolean).join('\n') },
         ],
       }),

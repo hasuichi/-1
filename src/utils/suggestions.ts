@@ -3,8 +3,9 @@ import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSignature, visualSimilarity } from './visualSanity'
 import {
-  buildLocalConceptNetwork, conceptDimensionOf, conceptRelevance, interleaveByConcept,
-  requestConceptNetwork, ALL_CONCEPT_DIMENSIONS, type ConceptDimension, type ConceptNetwork,
+  activeDimensionsFor, buildLocalConceptNetwork, conceptDimensionOf, conceptRelevance,
+  detectConceptGenre, interleaveByConcept, requestConceptNetwork,
+  ALL_CONCEPT_DIMENSIONS, type ConceptDimension, type ConceptNetwork,
 } from './conceptNetwork'
 import type { ScriptModelConfig } from '../types'
 
@@ -404,13 +405,18 @@ export function buildSearchQueries(
     const s2 = seen[Math.abs(refreshIndex * 2 + 1) % seen.length]
     q.push(`${s1} 相关`, `${anchor} ${s2} 细节`, `${s2} 变化`)
   }
-  // 概念语义全维度直接作为检索词，触发「组成/同类/场所/文化/人物作品/技艺/议题」等非字面联想
-  const dimShort = ALL_CONCEPT_DIMENSIONS.map(d => d.replace(/^由什么|^有什么|^可以|^与什么/, ''))
-  const rotatedDims = [...dimShort.slice(refreshIndex % dimShort.length), ...dimShort.slice(0, refreshIndex % dimShort.length)]
-  rotatedDims.slice(0, 30).forEach((d, idx) => q.push(`${t} ${d}`, `${anchors[idx % anchors.length]} ${d}`));
-  // 议题与提问类检索词，覆盖「来历 / 适合人群 / 传承 / 境遇 / 衍生作品」等概念短语
+  // 按主题类型优先检索「用户方式」的激活维度，再轮转其余维度，保证任意主题都覆盖多角度而非只搜核心物件
+  const dimShort = (d: string) => d.replace(/^由什么|^有什么|^可以|^与什么/, '')
+  const active = activeDimensionsFor(detectConceptGenre(t, spec))
+  const restDims = ALL_CONCEPT_DIMENSIONS.filter(d => !active.includes(d as ConceptDimension))
+  const rotatedAll = [...active, ...restDims].map(dimShort)
+  const rotated = [...rotatedAll.slice(refreshIndex % rotatedAll.length), ...rotatedAll.slice(0, refreshIndex % rotatedAll.length)]
+  rotated.slice(0, 34).forEach((d, idx) => q.push(`${t} ${d}`, `${anchors[idx % anchors.length]} ${d}`));
+  // 议题与提问类检索词，覆盖「来历 / 适合人群 / 传承 / 境遇 / 衍生作品 / 为什么 / 怎么」等概念短语
   [`${t} 的来历`, `${t} 的历史`, `${t} 什么人适合`, `${t} 为什么要${coreAction || t}`,
-   `${t} 如何传承`, `${t} 在现代的境遇`, `${t} 衍生作品`, `${t} 相关文学作品`]
+   `${t} 如何传承`, `${t} 在现代的境遇`, `${t} 衍生作品`, `${t} 相关文学作品`,
+   `${t} 和什么是同类`, `${t} 由什么组成`, `${t} 与什么绑定`, `${t} 可以引申出什么`,
+   `${t} 怎么${coreAction || '做'}`, `${t} 有什么特征`, `${t} 代表什么`]
     .forEach(item => q.push(item))
   return Array.from(new Set(q.filter(Boolean))).slice(0, 120)
 }
