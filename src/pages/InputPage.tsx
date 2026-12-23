@@ -111,7 +111,7 @@ export default function InputPage({ onSuccess }: Props) {
   const suggestionPool = webSuggestionPool
   const suggestionRounds = totalSuggestionRounds(suggestionPool)
   const baseRoundItems = getSuggestionRound(suggestionPool, suggestionRound)
-  const maxSuggestionPicks = Math.max(1, Math.min(12, Math.floor(maxShotsByDuration / 2)))
+  const maxSuggestionPicks = Math.min(16, Math.max(6, Math.floor(maxShotsByDuration)))
   const customAddedThisRoundCount = customAddedThisRound.length
   const roundItems = [...baseRoundItems, ...customAddedThisRound]
   const customSuggestionInvalid = customSuggestion.trim() !== '' && !isValidKeyword(customSuggestion)

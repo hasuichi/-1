@@ -1,6 +1,7 @@
 import { searchWeb, type SearchResult } from './search'
 import { extractNounPhrases, isConcreteNoun } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
+import { visualSimilarity } from './visualSanity'
 
 // 主题强相关事物建议库：按主题语义匹配，保证每个建议都是可入画的具象事物
 interface SuggestionRule {
@@ -134,7 +135,7 @@ const GENERIC_ITEMS = [
   '折扇', '编织篮', '陶罐', '门环', '旧皮箱', '木栅栏', '雨伞架', '风铃',
 ]
 
-export const SUGGESTIONS_PER_ROUND = 10
+export const SUGGESTIONS_PER_ROUND = 16
 
 export function buildSuggestionPool(theme: string): string[] {
   const input = theme.trim()
@@ -160,6 +161,8 @@ function cleanTitle(raw: string): string {
     .replace(/[（(].*?[)）]/g, '')
     .replace(/[【】\[\]《》「」:：,，、。!！?？"'’“”\d]/g, '')
     .replace(/\s+/g, '')
+    .replace(/^(关于|有关|在|从|一个|一家|一只|一种|如何|怎样|为什么|什么是)/, '')
+    .replace(/(是什么|怎么样|怎么办|在哪里|在哪看|有哪些|的意思|介绍|的拼音|的用法|是什么样子)$/, '')
     .trim()
 }
 
@@ -193,9 +196,9 @@ export function isThemeRelatedSuggestion(
   )
 }
 
-// 关键词不要求为名词：允许动作、情绪、氛围、关系、场景短语，但排除检索噪声与技术参数
+// 关键词不要求为名词：允许动作、情绪、氛围、关系、场景短语，但排除检索噪声、影视周边与技术参数
 const KEYWORD_NOISE =
-  /免费|在线观看|在线播放|完整版|高清|下载|网盘|资源|百度|贴吧|知乎|微博|豆瓣|官网|招聘|价格|多少钱|是什么|在哪看|怎么办|怎么样|好不好|有哪些|为什么|怎么|图片|视频|电影|日剧|电视剧|综艺|动漫|小说|漫画|游戏|百科|词条|教程|攻略|排行榜|最新|推荐|排行榜|在线|播放|全集|迅雷|磁力|片源|字幕|预告|影评|剧情介绍|演员表|结局|百度百科|运镜|镜头|机位|光线|逆光|侧光|布光|色调|影调|转场|特效|专业|抽象|隐喻|象征|贴合|贴近|http|www|\.com|\.cn|\d{4}年/
+  /免费|在线观看|在线播放|完整版|高清|下载|网盘|资源|百度|贴吧|知乎|微博|豆瓣|官网|招聘|价格|多少钱|是什么|在哪看|怎么办|怎么样|好不好|有哪些|为什么|怎么|图片|视频|电影|日剧|电视剧|综艺|动漫|小说|漫画|游戏|百科|词条|教程|攻略|排行榜|最新|推荐|在线|播放|全集|迅雷|磁力|片源|字幕|预告|影评|剧情介绍|演员表|结局|百度百科|之恋|主角|人物介绍|角色|台词|主题曲|片尾曲|海报|剧照|拍摄|取景|同人|周边|手办|笔趣|顶点|起点中文|运镜|镜头|机位|光线|逆光|侧光|布光|色调|影调|转场|特效|专业|抽象|隐喻|象征|贴合|贴近|http|www|\.com|\.cn|\d{4}年/
 
 export function isValidKeyword(text: string): boolean {
   const s = cleanTitle(text)
@@ -220,49 +223,77 @@ export function splitKeywords(items: string[]): { objects: string[]; narratives:
   return { objects, narratives }
 }
 
-// 关键词与主题的相关性：共享主题核心词、有效双字片段或主题语义锚字
-function isKeywordRelevant(term: string, theme: string, coreObject: string, coreAction: string): boolean {
-  if (isThemeRelatedSuggestion(term, theme, coreObject, coreAction)) return true
-  const themeChars = Array.from(new Set((`${theme}${coreAction}`.match(/[\u4e00-\u9fa5]/g) || [])))
-    .filter(ch => !/的|了|在|与|和|一|个|中|里|上|下|是|有|为|这|那|被|把|从|到|向|着|过/.test(ch))
-  return themeChars.some(ch => term.includes(ch))
+// 泛指时间/天气词：单独命中不足以证明与主题物件或事件相关
+const GENERIC_THEME_GRAM = /清晨|黄昏|深夜|夜晚|雨夜|午后|黎明|春日|夏日|秋日|冬日|早晨|傍晚|晴天|雨天|雪后|季节|时光/
+
+// 关键词相关度评分：具体内容中的双字锚权重最高，主题中的泛指时间词权重最低
+export function keywordRelevance(
+  term: string,
+  theme: string,
+  coreObject: string,
+  coreAction: string,
+  specificContent = ''
+): number {
+  let score = 0
+  if (coreObject && term.includes(coreObject)) score += 6
+  if (coreAction && term.includes(coreAction)) score += 3
+  const specificGrams = themeGrams(specificContent, '', '')
+  score += specificGrams.filter(g => term.includes(g)).length * 3
+  const themeGramsList = themeGrams(`${theme}${coreAction}`, coreObject, coreAction)
+  score += themeGramsList.filter(g => term.includes(g))
+    .reduce((sum, g) => sum + (GENERIC_THEME_GRAM.test(g) ? 1 : 2), 0)
+  if (term.length < 3) score -= 1
+  if (term.length > 12) score -= 1
+  return score
 }
 
-// 从联网搜索结果中提取与主题相关的关键词（不限名词）
+// 从联网搜索结果中提取与主题相关的关键词（不限名词），按相关度排序并去重
 export function extractWebSuggestions(
   results: SearchResult[],
   theme: string,
   coreObject: string,
-  coreAction: string
+  coreAction: string,
+  specificContent = ''
 ): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
+  const scored = new Map<string, number>()
   for (const r of results) {
-    const candidates = [r.title, ...(r.snippet.match(/[\u4e00-\u9fa5]{2,16}/g) || [])]
+    const isWiki = /wikipedia\.org/.test(r.url)
+    // 联想接口直接给短词；百科摘要只提取合规名词碎片，不截取任意汉字块
+    const candidates = isWiki
+      ? [r.title, ...extractNounPhrases(r.snippet)]
+      : [r.title]
     for (const raw of candidates) {
       const term = cleanTitle(raw)
-      if (!isValidKeyword(term)) continue
-      if (seen.has(term)) continue
-      // 关键词允许短语包含较短关键词（如「旧书店」与「旧书店的安静午后」），只剔除完全重复
-      if (out.includes(term)) continue
-      if (!isKeywordRelevant(term, theme, coreObject, coreAction)) continue
-      seen.add(term)
-      out.push(term)
-      if (out.length >= 40) return out
+      if (!isValidKeyword(term) || scored.has(term)) continue
+      const score = keywordRelevance(term, theme, coreObject, coreAction, specificContent)
+      if (score < 2) continue
+      scored.set(term, score)
     }
+  }
+  const ranked = Array.from(scored.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+    .map(([term]) => term)
+  const out: string[] = []
+  for (const term of ranked) {
+    // 相关度高的短语可包含较短主题词，但剔除高度雷同的变体
+    if (out.some(prev => visualSimilarity(term, prev) >= 0.78)) continue
+    out.push(term)
+    if (out.length >= 100) break
   }
   return out
 }
 
-export function buildSearchQueries(theme: string, coreObject: string, _coreAction: string, specificContent = ''): string[] {
+export function buildSearchQueries(theme: string, coreObject: string, coreAction: string, specificContent = ''): string[] {
   const t = theme.trim()
-  // 关键词不限于名词：主题原文、核心对象与具体内容中的词/短语均可作为联网检索词
+  // 多维度检索词：主题原文、核心对象/行为、具体内容名词、主题搭配场景与氛围，扩大关键词来源
   const q: string[] = [t]
-  if (coreObject) q.push(coreObject)
+  if (coreObject && coreObject !== t) q.push(coreObject)
+  if (coreAction && coreAction !== t) q.push(`${coreObject || t} ${coreAction}`.trim())
   const nouns = extractNounPhrases(`${t} ${specificContent}`)
-  nouns.slice(0, 3).forEach(n => q.push(n))
+  nouns.slice(0, 4).forEach(n => q.push(n))
   if (specificContent.trim()) q.push(specificContent.trim().slice(0, 20))
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 6)
+  if (coreObject) q.push(`${t} 场景 细节`)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 8)
 }
 
 // 通过联网检索产生主题相关关键词池，全部展示完后由调用方从第一轮循环
@@ -289,21 +320,27 @@ export async function fetchWebSuggestionPool(
   }
   // 全部查询均失败：交由上层提示联网检索失败并重试，不退回本地词库
   if (succeeded === 0) throw new Error('联网检索失败')
-  const pool = extractWebSuggestions(collected, theme, coreObject, coreAction)
+  const pool = extractWebSuggestions(collected, theme, coreObject, coreAction, specificContent)
   // 主题核心对象优先，确保与主题最直接相关；关键词不限名词
-  const head = [coreObject].filter(isValidKeyword)
+  const head = [coreObject, theme].filter(isValidKeyword)
   return Array.from(new Set([...head, ...pool])).filter(item => !head.includes(item))
 }
 
+const SUGGESTION_ROUND_STEP = 8
+
 export function totalSuggestionRounds(pool: string[]): number {
-  return Math.max(1, Math.ceil(pool.length / SUGGESTIONS_PER_ROUND))
+  if (!pool.length) return 1
+  return Math.max(1, Math.ceil(pool.length / SUGGESTION_ROUND_STEP))
 }
 
+// 轮次重叠滑动：每轮展示 16 个、步进 8 个，保证「换一个」始终带来新组合且覆盖全部池
 export function getSuggestionRound(pool: string[], roundIndex: number): string[] {
   if (!pool.length) return []
   const rounds = totalSuggestionRounds(pool)
   const idx = ((roundIndex % rounds) + rounds) % rounds
-  return pool.slice(idx * SUGGESTIONS_PER_ROUND, (idx + 1) * SUGGESTIONS_PER_ROUND)
+  return Array.from({ length: Math.min(SUGGESTIONS_PER_ROUND, pool.length) }, (_, k) =>
+    pool[(idx * SUGGESTION_ROUND_STEP + k) % pool.length]
+  )
 }
 
 function termBigrams(text: string): Set<string> {

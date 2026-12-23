@@ -87,7 +87,7 @@ async function searchBaiduSuggest(q: string, signal?: AbortSignal): Promise<Sear
 // 有道搜索联想：第二个独立联网来源，提供词条与释义
 async function searchYoudaoSuggest(q: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const data = await fetchJsonp<YoudaoSuggest>(
-    `https://dict.youdao.com/suggest?num=10&ver=3.0&doctype=json&le=zh&q=${encodeURIComponent(q)}`,
+    `https://dict.youdao.com/suggest?num=20&ver=3.0&doctype=json&le=zh&q=${encodeURIComponent(q)}`,
     'callback',
     signal
   )
