@@ -426,6 +426,9 @@ export function keywordUsage(
     return `一页旧笔记上写着关于「${display}」的几行字，纸页压在${focus}一侧，边角被风掀起`
   }
   if (angle === 'scene') {
+    if (/^(草原|泉水|喷泉|幼儿|牧场|工厂|人群|家庭|儿童|河流|海洋|森林|草地|阳光|春天)$/.test(term)) {
+      return `${term}在${focus}后方缓缓展开，${supporting}停在近处，前后叠成鲜明的两层`
+    }
     return `${term}的屋脊与墙线在远处展开，${focus}被安在近处，与那片空间隔着一层安静的距离`
   }
   return [

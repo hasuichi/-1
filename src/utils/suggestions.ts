@@ -3,8 +3,9 @@ import { extractNounPhrases, isConcreteNoun, isFixedObject } from './wordClass'
 import { PERSON_TRACE_PATTERN, type ThemeAnalysis } from './cinematography'
 import { visualSignature, visualSimilarity } from './visualSanity'
 import {
-  activeDimensionsFor, buildLocalConceptNetwork, conceptDimensionOf, conceptRelevance,
-  detectConceptGenre, interleaveByConcept, requestConceptNetwork, splitThemeFoci,
+  ADVERTISING_QUERY_ANGLES, activeDimensionsFor, buildLocalConceptNetwork,
+  conceptDimensionOf, conceptRelevance, detectConceptGenre, detectConceptPurpose,
+  interleaveByConcept, requestConceptNetwork, splitThemeFoci,
   ALL_CONCEPT_DIMENSIONS, type ConceptDimension, type ConceptNetwork,
 } from './conceptNetwork'
 import type { ScriptModelConfig } from '../types'
@@ -127,6 +128,10 @@ const CONCEPT_DIM_ANGLE: Record<ConceptDimension, KeywordAngle> = {
   '盛装器具': 'object', '饮水来源': 'object', '生态层级与物种': 'object', '时令与意象': 'object',
   '在哪里': 'scene', '地理与地标': 'scene', '机构与场所': 'scene',
   '有什么经历': 'action', '与什么绑定': 'relation', '饮用方式': 'action', '行为风险与反应': 'action',
+  '品牌与身份': 'concept', '原料来源': 'concept', '功能与卖点': 'concept',
+  '工艺与品控': 'concept', '打理与耐用': 'action', '优势与对比': 'relation',
+  '材质与成分': 'object', '款式与外观': 'object',
+  '体验与触感': 'mood', '人群与使用情境': 'scene', '广告创意意象': 'scene',
 }
 
 // 复合句主题中「自然 / 民族」类词的角度判定：抽象词与意象词不得当可搬动物件摆放
@@ -136,8 +141,18 @@ const NATURE_ACTION = /^(保护自然|发现|感受|思考|成长|冉冉升起|�
 const NATURE_OBJECT =
   /^(大自然|人类|地球|动物|植物|草地|森林|海洋|羊|马|鸡|兔|朝阳|阳光|春天|夏天|河流|水源|大地|长城|黄河|长江|国旗|国歌|龙|人民|中国人|炎黄子孙|运动员)$/
 
+// 广告创意词角度：品牌/卖点/品控为概念词，材质与成分为物件，体验触感为气质，意象与人群为场景
+const AD_CONCEPT = /^(毛衣品牌|品牌|优势|工厂|质检|原料来源|原材料来源于哪里|毛衣的功能|毛衣的特点|功能|特点|卖点|可信|品质|工艺)$/
+const AD_OBJECT = /^(羊毛|羊|聚酯纤维|羊绒|牛奶|奶制品|奶酪|酸奶|弹簧|喷泉|泉水|草原|厚实|速干|不起球|可机洗|易收纳)$/
+const AD_MOOD = /^(舒服|柔软|好看|贴身|合身|触感|柔软舒适|亲肤|轻盈|蓬松)$/
+const AD_SCENE = /^(草原|泉水|喷泉|幼儿|工厂|牧场|儿童|家庭)$/
+
 export function classifyKeywordAngle(term: string): KeywordAngle {
   const s = term.trim()
+  if (AD_CONCEPT.test(s)) return 'concept'
+  if (AD_MOOD.test(s)) return 'mood'
+  if (AD_OBJECT.test(s)) return 'object'
+  if (AD_SCENE.test(s)) return 'scene'
   if (NATURE_CONCEPT.test(s)) return 'concept'
   if (NATURE_ACTION.test(s)) return 'action'
   if (NATURE_OBJECT.test(s)) return 'object'
@@ -379,7 +394,8 @@ const ANGLE_GROUPS: Array<{ pos: string; patterns: string[] }> = [
 
 export function buildSearchQueries(
   theme: string, coreObject: string, coreAction: string,
-  specificContent = '', mood = '', refreshIndex = 0, seen: string[] = []
+  specificContent = '', mood = '', refreshIndex = 0, seen: string[] = [],
+  extraSeeds: string[] = []
 ): string[] {
   const t = theme.trim()
   const spec = specificContent.trim().slice(0, 20)
@@ -400,8 +416,21 @@ export function buildSearchQueries(
 
   // 复合句主题：每个语义重心都作为独立检索锚，避免只围绕前半句或核心物件空转
   const foci = splitThemeFoci(t).filter(f => f !== t)
+  const purpose = detectConceptPurpose(t, spec)
   const q: string[] = [t, ...foci, ...(spec ? [spec] : []), ...specNouns, ...themeNouns]
   if (m) q.push(`${anchor} ${m}`)
+  // 广告/宣传用途：按卖点与创意角度优先检索，而不是只围绕核心物件打转
+  if (purpose === 'advertising') {
+    const rotatedAngles = [...ADVERTISING_QUERY_ANGLES.slice(refreshIndex % ADVERTISING_QUERY_ANGLES.length),
+      ...ADVERTISING_QUERY_ANGLES.slice(0, refreshIndex % ADVERTISING_QUERY_ANGLES.length)]
+    rotatedAngles.slice(0, 16).forEach(a => q.push(`${t} ${a}`, `${anchor} ${a}`))
+  }
+  // 用户自行添加的创意拓展词优先级最高：不作相关度拦截，直接作为检索角度种子开拓新联想
+  extraSeeds.forEach(seed => {
+    if (!seed) return
+    q.push(seed, `${anchor} ${seed}`, `${seed} 关联`, `${seed} 创意`)
+    if (purpose === 'advertising') q.push(`${seed} 广告`)
+  })
   // 每个角度取 4 条模板并按 refreshIndex 轮换顺序与锚点，单次检索量大幅扩大且每次角度组合不同
   for (let g = 0; g < ANGLE_GROUPS.length; g++) {
     const group = ANGLE_GROUPS[(g + refreshIndex) % ANGLE_GROUPS.length]
@@ -421,7 +450,7 @@ export function buildSearchQueries(
   }
   // 按主题类型优先检索「用户方式」的激活维度，再轮转其余维度，保证任意主题都覆盖多角度而非只搜核心物件
   const dimShort = (d: string) => d.replace(/^由什么|^有什么|^可以|^与什么/, '')
-  const active = activeDimensionsFor(detectConceptGenre(t, spec))
+  const active = activeDimensionsFor(detectConceptGenre(t, spec), purpose)
   const restDims = ALL_CONCEPT_DIMENSIONS.filter(d => !active.includes(d as ConceptDimension))
   const rotatedAll = [...active, ...restDims].map(dimShort)
   const rotated = [...rotatedAll.slice(refreshIndex % rotatedAll.length), ...rotatedAll.slice(0, refreshIndex % rotatedAll.length)]
@@ -436,7 +465,7 @@ export function buildSearchQueries(
    `${t} 和什么是同类`, `${t} 由什么组成`, `${t} 与什么绑定`, `${t} 可以引申出什么`,
    `${t} 怎么${coreAction || '做'}`, `${t} 有什么特征`, `${t} 代表什么`]
     .forEach(item => q.push(item))
-  return Array.from(new Set(q.filter(Boolean))).slice(0, 120)
+  return Array.from(new Set(q.filter(Boolean))).slice(0, 160)
 }
 
 // 通过多重联网检索产生主题相关关键词池；refreshIndex 每次递增时切换检索角度与模板，
@@ -451,9 +480,10 @@ export async function fetchWebSuggestionPool(
   refreshIndex = 0,
   exclude: string[] = [],
   modelConfig?: ScriptModelConfig,
-  onNetwork?: (network: ConceptNetwork) => void
+  onNetwork?: (network: ConceptNetwork) => void,
+  extraSeeds: string[] = []
 ): Promise<string[]> {
-  // 概念语义网络：外接模型按 14 维度生成，本地常识图谱兜底并补足维度
+  // 概念语义网络：外接模型按全维度生成，本地常识图谱兜底并补足维度
   const localNetwork = buildLocalConceptNetwork(theme, specificContent, mood)
   const modelNetwork = modelConfig ? await requestConceptNetwork(modelConfig, theme, specificContent, mood, signal) : null
   const mergedMap = new Map(localNetwork.terms.map(t => [t.term, t]))
@@ -464,7 +494,15 @@ export async function fetchWebSuggestionPool(
     source: modelNetwork ? 'model' : 'local',
   }
   onNetwork?.(network)
-  const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude)
+  // 用户自定义创意词不经过相关度查验，直接注入概念网络作为检索角度种子
+  if (extraSeeds.length) {
+    extraSeeds.forEach(seed => {
+      if (seed && !mergedMap.has(seed)) {
+        mergedMap.set(seed, { term: seed, dimension: '广告创意意象', reason: '用户自行添加的创意拓展词' })
+      }
+    })
+  }
+  const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude, extraSeeds)
   const collected: SearchResult[] = []
   let succeeded = 0
   const batchSize = 12

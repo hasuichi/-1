@@ -5,16 +5,13 @@ import { checkSensitive } from '../utils/safety'
 import { VISUAL_STYLES, resolveStyleProfile } from '../utils/styleProfiles'
 import { VIDEO_CATEGORIES, resolveVideoCategory } from '../utils/videoCategories'
 import { resolveRandomShotRange } from '../utils/storyboardEngine'
-import {
-  fetchWebSuggestionPool, getSuggestionRound, isValidKeyword, totalSuggestionRounds, validateKeyword,
-} from '../utils/suggestions'
+import { fetchWebSuggestionPool, getSuggestionRound, totalSuggestionRounds } from '../utils/suggestions'
 import { analyzeThemeDetailed } from '../utils/cinematography'
 import { DEFAULT_SCRIPT_MODEL, loadScriptModelConfig, saveScriptModelConfig } from '../utils/scriptModel'
 import {
   DEFAULT_IMAGE_ENGINE, IMAGE_MODEL_PRESETS, loadImageEngineConfig, saveImageEngineConfig,
   type ImageEngineConfig, type ImageEngineProvider,
 } from '../utils/imageGenerator'
-import { buildLocalConceptNetwork, type ConceptNetwork } from '../utils/conceptNetwork'
 import SearchModal from '../components/SearchModal'
 import { useToast } from '../components/Toast'
 
@@ -74,7 +71,6 @@ export default function InputPage({ onSuccess }: Props) {
   const [qualityMinutes, setQualityMinutes] = useState('45')
   const [imageEngine, setImageEngine] = useState<ImageEngineConfig>(() => loadImageEngineConfig())
   const [imageEngineOpen, setImageEngineOpen] = useState(false)
-  const [conceptNetwork, setConceptNetwork] = useState<ConceptNetwork | null>(null)
   const [progress, setProgress] = useState<GenerationProgress | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -86,6 +82,8 @@ export default function InputPage({ onSuccess }: Props) {
   const [suggestionRefresh, setSuggestionRefresh] = useState(0)
   const [customSuggestion, setCustomSuggestion] = useState('')
   const [customAddedThisRound, setCustomAddedThisRound] = useState<string[]>([])
+  // 用户自行添加的创意关键词：不做相关度查验，直接作为检索角度种子开拓联网联想
+  const [creativeSeeds, setCreativeSeeds] = useState<string[]>([])
   const [selectedSuggestions, setSelectedSuggestions] = useState<string[]>([])
   const [enrichSuggestions, setEnrichSuggestions] = useState(false)
   const [scriptModelConfig, setScriptModelConfig] = useState<ScriptModelConfig>(() => loadScriptModelConfig())
@@ -132,7 +130,6 @@ export default function InputPage({ onSuccess }: Props) {
   const maxSuggestionPicks = Math.min(20, Math.max(8, Math.floor(maxShotsByDuration)))
   const customAddedThisRoundCount = customAddedThisRound.length
   const roundItems = [...baseRoundItems, ...customAddedThisRound]
-  const customSuggestionInvalid = customSuggestion.trim() !== '' && !isValidKeyword(customSuggestion)
   const cleanTheme = theme.trim()
 
   useEffect(() => {
@@ -157,6 +154,7 @@ export default function InputPage({ onSuccess }: Props) {
       setWebSuggestionPool([])
       setSelectedSuggestions([])
       setCustomAddedThisRound([])
+      setCreativeSeeds([])
       setSuggestionRound(0)
     }
     const controller = new AbortController()
@@ -168,7 +166,7 @@ export default function InputPage({ onSuccess }: Props) {
         const pool = await fetchWebSuggestionPool(
           cleanTheme, themeCore.coreObject, themeCore.coreAction, controller.signal,
           specificContent.trim(), mood.trim(), suggestionRefresh, seenKeywordsRef.current,
-          scriptModelConfig, setConceptNetwork
+          scriptModelConfig, undefined, creativeSeeds
         )
         if (controller.signal.aborted) return
         const fresh = pool.filter(item => !seenKeywordsRef.current.includes(item))
@@ -193,13 +191,14 @@ export default function InputPage({ onSuccess }: Props) {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [cleanTheme, themeCore.coreObject, themeCore.coreAction, specificContent, mood, suggestionRefresh])
+  }, [cleanTheme, themeCore.coreObject, themeCore.coreAction, specificContent, mood, suggestionRefresh, creativeSeeds])
 
   const handleThemeChange = (value: string) => {
     setTheme(value)
     setSuggestionRound(0)
     setCustomSuggestion('')
     setCustomAddedThisRound([])
+    setCreativeSeeds([])
     setSelectedSuggestions([])
     setEnrichSuggestions(false)
     seenKeywordsRef.current = []
@@ -222,16 +221,8 @@ export default function InputPage({ onSuccess }: Props) {
 
   const addCustomSuggestion = () => {
     const val = customSuggestion.trim()
-    if (!isValidKeyword(val)) {
-      showToast('请输入 2–16 字的关键词（可为物件、动作、情绪或氛围，勿含运镜、光线或检索噪声）')
-      return
-    }
-    const validity = validateKeyword(
-      val, theme, themeCore.coreObject, themeCore.coreAction, specificContent, mood,
-      conceptNetwork || buildLocalConceptNetwork(theme, specificContent, mood)
-    )
-    if (!validity.valid) {
-      showToast(`「${val}」与主题/具体内容关联不足（${validity.reason || '相关性不达标'}），请换成更贴合的关键词`)
+    if (val.length < 1 || val.length > 24) {
+      showToast('请输入 1–24 字的创意关键词')
       return
     }
     if (roundItems.includes(val)) {
@@ -251,9 +242,10 @@ export default function InputPage({ onSuccess }: Props) {
       return
     }
     setCustomAddedThisRound(prev => [...prev, val])
+    setCreativeSeeds(prev => Array.from(new Set([...prev, val])))
     setSelectedSuggestions(prev => [...prev, val])
     setCustomSuggestion('')
-    showToast(`已添加并默认选中「${val}」`)
+    showToast(`已添加「${val}」并作为创意角度引导重新检索`)
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -704,8 +696,9 @@ export default function InputPage({ onSuccess }: Props) {
                     addCustomSuggestion()
                   }
                 }}
-                maxLength={16}
-                placeholder={`本轮自行补充关键词（2–16 字，可为物件/动作/情绪，自动选中）`}
+                maxLength={24}
+                placeholder={`自行添加创意关键词（无需相关度查验，直接开拓检索角度，如工厂/质检/草原/泉水）`}
+                aria-label="自行添加创意关键词"
                 className="flex-1 min-w-[180px] rounded-lg bg-bg/80 border border-border px-3 py-1.5 text-xs text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60"
               />
               <button
@@ -717,8 +710,13 @@ export default function InputPage({ onSuccess }: Props) {
                 ＋ 添加关键词（{customAddedThisRoundCount}/{maxSuggestionPicks}）
               </button>
             </div>
-            {customSuggestionInvalid && (
-              <div className="text-[11px] text-amber-300">请填写 2–16 字关键词（物件、动作、情绪或氛围均可），勿含运镜、光线或检索噪声</div>
+            <div className="text-[11px] text-muted">
+              自添关键词不查验相关度，会直接并入创意角度引导联网检索；广告类主题将自动按品牌、材质、原料、款式、功能、体验、品控与创意意象多角度展开
+            </div>
+            {creativeSeeds.length > 0 && (
+              <div className="text-[11px] text-blue-200/80">
+                创意拓展角度：{creativeSeeds.join('、')}（重新检索时将围绕这些角度派生新词）
+              </div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
