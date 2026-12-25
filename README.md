@@ -48,6 +48,16 @@ npm run preview
 > **公开部署安全提示**：本项目是纯静态前端站点，任何 `VITE_` 开头的环境变量都会在构建时被写进浏览器 JS 产物。因此公开发布到 GitHub Pages 时**不要在构建环境（含 GitHub Actions Secrets）填写 `VITE_LLM_API_KEY`**；API Key 请在页面「外接 AI 配置」中填写，只保存在你自己的浏览器本地。若需要服务端托管密钥，须另加代理后端，本次接入层替换不引入新框架或后端。
 - **质量档位**：标准质量已对齐原「深度打磨 30 分钟」档（15 轮精修）；深度打磨支持 30–120 分钟（最多 60 轮）。
 
+## 分阶段生成与版本存档
+
+外接 AI 写作剧本或分镜时，走分阶段流水线（不再一次性生成全片）：
+
+- **剧本链路**：立意与一句话梗概 → 人物与冲突设定 → 分场大纲 → 每批 1–3 场逐场展开剧本。
+- **分镜链路**：视听设计说明 → 一次只拆一场分镜表。
+- 每个阶段首次生成 3 个策略候选（写实 / 强冲突 / 意象化），按 Schema 与评分择优；随后按 6 项清单自评，总分低于 18 自动带具体问题重写一次；JSON 解析失败时把具体错误回传模型修正格式。
+- 温度集中在 `src/utils/stageSpec.ts` 的 `STAGE_TEMPERATURE`：创意阶段 0.9–1.1，执行阶段 0.6–0.8；不随用户滑杆改动。
+- 每次运行的阶段产物与版本号保存在浏览器 `localStorage`（键 `storyboard_stage_archive_v1`），可通过 `src/utils/stageArchive.ts` 的 `loadStageArchive()` / `getStageRun()` / `rollbackStageVersion(runId, stage, version)` 对比与回滚。
+
 ## 主要目录
 
 - `src/pages/`：输入页与分镜结果页
