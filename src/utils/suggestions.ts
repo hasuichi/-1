@@ -488,20 +488,18 @@ export async function fetchWebSuggestionPool(
   const modelNetwork = modelConfig ? await requestConceptNetwork(modelConfig, theme, specificContent, mood, signal) : null
   const mergedMap = new Map(localNetwork.terms.map(t => [t.term, t]))
   if (modelNetwork) modelNetwork.terms.forEach(t => mergedMap.set(t.term, t))
+  // 用户自定义创意词不经过相关度查验，直接注入概念网络作为检索角度种子
+  extraSeeds.forEach(seed => {
+    if (seed && !mergedMap.has(seed)) {
+      mergedMap.set(seed, { term: seed, dimension: '广告创意意象', reason: '用户自行添加的创意拓展词' })
+    }
+  })
   const network: ConceptNetwork = {
     core: theme.trim(),
     terms: Array.from(mergedMap.values()),
     source: modelNetwork ? 'model' : 'local',
   }
   onNetwork?.(network)
-  // 用户自定义创意词不经过相关度查验，直接注入概念网络作为检索角度种子
-  if (extraSeeds.length) {
-    extraSeeds.forEach(seed => {
-      if (seed && !mergedMap.has(seed)) {
-        mergedMap.set(seed, { term: seed, dimension: '广告创意意象', reason: '用户自行添加的创意拓展词' })
-      }
-    })
-  }
   const queries = buildSearchQueries(theme, coreObject, coreAction, specificContent, mood, refreshIndex, exclude, extraSeeds)
   const collected: SearchResult[] = []
   let succeeded = 0
@@ -582,7 +580,9 @@ export async function fetchWebSuggestionPool(
     [...exclude, ...baseResult],
     network
   )
-  return interleaveByConcept(Array.from(new Set([...baseResult, ...derived])), network)
+  // 自添创意词无条件置顶保留，不做相关度或字面去重过滤，确保始终可用于检索与勾选
+  const ordered = interleaveByConcept(Array.from(new Set([...baseResult, ...derived])), network)
+  return Array.from(new Set([...extraSeeds.filter(s => s && !seen.has(s)), ...ordered]))
 }
 
 // 锚点派生词：以主题与具体内容中真实出现的具象名词为词根，组合自然可入画的部位/状态/动作搭配。
