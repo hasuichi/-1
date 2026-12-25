@@ -19,7 +19,7 @@ import {
   applyModelStoryboard, buildModelStoryboardPrompt, parseModelStoryboard,
   requestStoryboardFromModel,
 } from './utils/scriptModel'
-import { researchForScript, researchForStoryboard } from './utils/scriptResearch'
+import { researchForScript, researchForStoryboard, researchSelectedKeywords } from './utils/scriptResearch'
 import {
   buildAssociatedElements, buildThemeSupplementPool, expandFromSelectedKeywords,
   getRelatedExtras, splitKeywords,
@@ -54,11 +54,18 @@ async function generateWithQuality(
   await sleep(280)
   const { analysis, profile, category } = prepareGeneration(params)
   // 剧本阶段联网：检索主题与具体内容的具象资料，支撑剧本构思
-  const scriptResearch = await researchForScript(params, analysis, category, onProgress)
-  // 先在内部生成有逻辑、符合主题的剧本（可选外接模型增强与多轮打磨），成功后才拆解；过程与结果不向用户展示
+  const scriptResearchBase = await researchForScript(params, analysis, category, onProgress)
   const shotCount = resolveShotCount(params)
   const arcs = Array.from({ length: shotCount }, (_, i) => arcOf(shotCount === 1 ? 0 : i / (shotCount - 1)))
   const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
+  // 强制：已选关键词必须在剧本完成前联网核验词义与搭配，确保以正确词性进入剧本
+  const keywordResearch = await researchSelectedKeywords(selected, onProgress)
+  const scriptResearch = {
+    context: [scriptResearchBase.context, keywordResearch.context].filter(Boolean).join('；').slice(0, 480),
+    nouns: Array.from(new Set([...scriptResearchBase.nouns, ...keywordResearch.checked])),
+    usageNotes: keywordResearch.usageNotes,
+  }
+  // 先在内部生成有逻辑、符合主题的剧本（可选外接模型增强与多轮打磨），成功后才拆解；过程与结果不向用户展示
   // 随机补充元素在剧本阶段前确定，均匀进入剧本事件而非后期硬塞，避免元素反复与无意义堆叠
   const seedBase = `${params.theme}|${params.specificContent || ''}|${shotCount}|${params.generationSeed || 0}`
     .split('').reduce((h, ch) => Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0, 2166136261)
@@ -131,7 +138,7 @@ async function generateWithQuality(
 
   // 可选：由外接 AI 逐镜创作分镜脚本（画面简述/描述/台词旁白/音效/光线），失败时明确报错
   if (useModelForStoryboard && model) {
-    const storyboardPrompt = buildModelStoryboardPrompt(sb, category, scriptPlan.beats)
+    const storyboardPrompt = buildModelStoryboardPrompt(sb, category, scriptPlan.beats, keywordResearch.usageNotes)
     let rows = null
     let lastError = ''
     for (let attempt = 0; attempt < 2; attempt++) {

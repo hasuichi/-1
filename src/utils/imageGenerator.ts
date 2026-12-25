@@ -1,4 +1,5 @@
 import type { AspectRatio, GlobalVisual } from '../types'
+import { generateImage, getLlmDefaults, LlmClientError } from '../llm/client'
 import { RATIO_SIZE } from './prompt'
 
 export type ImageEngineProvider = 'pollinations' | 'pollinations-pro' | 'openai-compatible'
@@ -27,14 +28,23 @@ export interface ImageEngineResult {
   error?: string
 }
 
+// 默认接口地址与兼容生图模型由接入层按 PROVIDER 统一映射
+const LLM_DEFAULTS = getLlmDefaults()
+
 export const DEFAULT_IMAGE_ENGINE: ImageEngineConfig = {
   provider: 'pollinations',
   model: 'flux',
-  baseUrl: 'https://api.openai.com/v1',
+  baseUrl: LLM_DEFAULTS.baseUrl,
   apiKey: '',
 }
 
 const STORAGE_KEY = 'storyboard_image_engine_v1'
+
+// 兼容生图预设：仅 Qwen / GLM 提供官方 OpenAI 兼容生图；DeepSeek / Kimi 需用户自填兼容端点
+const IMAGE_COMPATIBLE_MODEL = LLM_DEFAULTS.imageModel || 'gpt-image-1'
+const IMAGE_COMPATIBLE_LABEL = LLM_DEFAULTS.imageModel
+  ? `${LLM_DEFAULTS.label} 文生图`
+  : '自定义 OpenAI 兼容生图接口'
 
 // 高精度模型预设：新端点在配置 Key 后可用，prompt 遵循度显著高于默认 flux.1-schnell
 export const IMAGE_MODEL_PRESETS: Array<{
@@ -47,7 +57,7 @@ export const IMAGE_MODEL_PRESETS: Array<{
   { label: 'Z-Image Turbo（高清推荐）', provider: 'pollinations-pro', model: 'zimage', desc: '阿里通义 Z-Image，文字遵循度与画面锐度明显提升' },
   { label: 'FLUX.1.1 Pro（电影质感）', provider: 'pollinations-pro', model: 'flux.1.1-pro', desc: 'Black Forest Labs 专业版，构图与细节更准确' },
   { label: 'FLUX.2 Klein', provider: 'pollinations-pro', model: 'flux.2-klein-4b', desc: '高分辨率与语义理解均衡' },
-  { label: 'GPT Image（OpenAI 兼容）', provider: 'openai-compatible', model: 'gpt-image-1', desc: '直连任意 OpenAI 兼容 /images/generations 接口' },
+  { label: `${IMAGE_COMPATIBLE_LABEL}（OpenAI 兼容）`, provider: 'openai-compatible', model: IMAGE_COMPATIBLE_MODEL, desc: '经 src/llm/client.ts 直连兼容 /images/generations 接口' },
 ]
 
 export function loadImageEngineConfig(): ImageEngineConfig {
@@ -59,10 +69,14 @@ export function loadImageEngineConfig(): ImageEngineConfig {
       parsed.provider === 'pollinations-pro' || parsed.provider === 'openai-compatible'
         ? parsed.provider
         : 'pollinations'
+    // 旧版 OpenAI 地址与模型名自动迁移到当前 PROVIDER 的默认生图配置
+    const legacyOpenAI = typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() === 'https://api.openai.com/v1'
     return {
       provider,
-      model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_IMAGE_ENGINE.model,
-      baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : DEFAULT_IMAGE_ENGINE.baseUrl,
+      model: legacyOpenAI ? IMAGE_COMPATIBLE_MODEL
+        : (typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_IMAGE_ENGINE.model),
+      baseUrl: legacyOpenAI ? DEFAULT_IMAGE_ENGINE.baseUrl
+        : (typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : DEFAULT_IMAGE_ENGINE.baseUrl),
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
     }
   } catch {
@@ -170,36 +184,32 @@ async function generatePollinationsPro(
 
 async function generateOpenAICompatible(
   params: ImageRequestParams,
-  config: ImageEngineConfig
+  config: ImageEngineConfig,
+  negativePrompt: string
 ): Promise<ImageEngineResult> {
   const apiKey = config.apiKey.trim()
   if (!apiKey) return { ok: false, code: 'NO_IMAGE_KEY', error: '未配置图像接口 API Key' }
   const { width, height } = RATIO_SIZE[params.aspectRatio]
-  const base = (config.baseUrl || DEFAULT_IMAGE_ENGINE.baseUrl).replace(/\/+$/, '')
-  const url = /\/images\/generations$/.test(base) ? base : `${base}/images/generations`
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: config.model || 'gpt-image-1',
-        prompt: params.prompt.slice(0, 1500),
-        size: `${width}x${height}`,
-        n: 1,
-        response_format: 'b64_json',
-      }),
+    // 统一走接入层：超时、指数退避重试与中文错误提示由 src/llm/client.ts 处理
+    const json = await generateImage(config, params.prompt.slice(0, 1500), {
+      size: `${width}x${height}`,
+      n: 1,
+      negativePrompt,
+      seed: (params.seed || 1) + (Number(params.no) || 0) * 13,
     })
-    const json = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      return { ok: false, error: json?.error?.message || `图像接口返回 ${res.status}`, code: res.status === 401 ? 'IMAGE_KEY_INVALID' : undefined }
-    }
     const item = json?.data?.[0]
-    if (item?.b64_json) return { ok: true, imageUrl: `data:image/png;base64,${item.b64_json}`, engine: `OpenAI 兼容 · ${config.model}` }
-    if (item?.url) return { ok: true, imageUrl: item.url, engine: `OpenAI 兼容 · ${config.model}` }
-    if (typeof json === 'string' && json.startsWith('data:image')) return { ok: true, imageUrl: json, engine: 'OpenAI 兼容' }
+    const engine = `OpenAI 兼容 · ${config.model || IMAGE_COMPATIBLE_MODEL}`
+    if (item?.b64_json) return { ok: true, imageUrl: `data:image/png;base64,${item.b64_json}`, engine }
+    if (item?.url) return { ok: true, imageUrl: item.url, engine }
     return { ok: false, error: '图像接口未返回有效图片数据' }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : '自定义图像接口请求失败' }
+    const code = e instanceof LlmClientError ? e.code : undefined
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : '自定义图像接口请求失败',
+      code: code === 'NO_IMAGE_KEY' ? 'NO_IMAGE_KEY' : undefined,
+    }
   }
 }
 
@@ -221,7 +231,7 @@ export async function generateImageUrl(
     return { ok: true, imageUrl: fallback, engine: 'Pollinations FLUX（自动回退）' }
   }
   if (config.provider === 'openai-compatible') {
-    const custom = await generateOpenAICompatible(enriched, config)
+    const custom = await generateOpenAICompatible(enriched, config, negativePrompt)
     if (custom.ok || custom.code === 'NO_IMAGE_KEY') return custom
     return { ok: true, imageUrl: freePollinationsUrl(enriched, negativePrompt), engine: 'Pollinations FLUX（自动回退）' }
   }

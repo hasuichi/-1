@@ -978,7 +978,7 @@ export default function InputPage({ onSuccess }: Props) {
                   />
                 </label>
                 <div className="flex items-end text-[11px] text-muted leading-relaxed">
-                  支持 OpenAI、DeepSeek、通义千问、OpenRouter、本地 Ollama 等兼容接口
+                  默认 DeepSeek；经 VITE_LLM_PROVIDER 可一键切换通义千问、智谱 GLM、Kimi，也支持自填其他兼容接口
                 </div>
               </div>
             )}

@@ -1,4 +1,5 @@
 import type { ScriptModelConfig } from '../types'
+import { chatCompletion } from '../llm/client'
 
 // 用户定义的 14 个概念联想维度：关键词相关性不再依赖字面重合，而取决于是否落在概念网络中
 export const CONCEPT_DIMENSIONS = [
@@ -419,38 +420,30 @@ export async function requestConceptNetwork(
   signal?: AbortSignal
 ): Promise<ConceptNetwork | null> {
   if (!config.apiKey?.trim() || !config.model?.trim()) return null
-  const base = config.baseUrl.replace(/\/+$/, '')
-  const endpoint = /\/chat\/completions$/.test(base) ? base : `${base}/chat/completions`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), Math.min(config.timeoutMs, 120000))
-  const onAbort = () => controller.abort()
-  signal?.addEventListener('abort', onAbort)
+  // 统一走接入层：概念网络为辅助增强，失败时静默返回 null，由本地图谱兜底
+  let content: string
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
-      body: JSON.stringify({
-        model: config.model,
-        temperature: 0.8,
-        messages: [
-          { role: 'system', content: CONCEPT_SYSTEM_PROMPT },
-          { role: 'user', content: [
-            `主题：${theme}`,
-            specificContent ? `具体内容：${specificContent}` : '',
-            mood ? `情绪基调：${mood}` : '',
-            `主题语义重心：${splitThemeFoci(theme).join(' / ')}；请对每个重心分别按发散法展开，并补充连接各重心的交汇词（如人与自然、家国、生生不息、积极向上的态度等）。`,
-            `用途体裁：${detectConceptPurpose(theme, specificContent)}；若为广告/宣传/推荐，须按品牌、材质与成分、原料来源、款式、功能与特点、优势、体验触感、工艺品控、打理便利与创意意象全面展开，不局限于字面重合。`,
-            `主题类型：${detectConceptGenre(theme, specificContent)}；优先展开维度：${activeDimensionsFor(detectConceptGenre(theme, specificContent)).join('、')}。`,
-            `请按通用发散法（属于什么→组成→同类→场所→行为→特征→机理→价值→人文→引申→提问→别称）逐层追问，输出全部 ${ALL_CONCEPT_DIMENSIONS.length} 个维度的完整概念语义网络 JSON，尤其不要遗漏零字面重合的强相关词、人物作品、议题提问与单字/外文词。`,
-          ].filter(Boolean).join('\n') },
-        ],
-      }),
-      signal: controller.signal,
-    })
-    if (!res.ok) return null
-    const json = await res.json() as { choices?: Array<{ message?: { content?: string } }> }
-    const content = json?.choices?.[0]?.message?.content
-    if (!content) return null
+    content = await chatCompletion(
+      config,
+      [
+        { role: 'system', content: CONCEPT_SYSTEM_PROMPT },
+        { role: 'user', content: [
+          `主题：${theme}`,
+          specificContent ? `具体内容：${specificContent}` : '',
+          mood ? `情绪基调：${mood}` : '',
+          `主题语义重心：${splitThemeFoci(theme).join(' / ')}；请对每个重心分别按发散法展开，并补充连接各重心的交汇词（如人与自然、家国、生生不息、积极向上的态度等）。`,
+          `用途体裁：${detectConceptPurpose(theme, specificContent)}；若为广告/宣传/推荐，须按品牌、材质与成分、原料来源、款式、功能与特点、优势、体验触感、工艺品控、打理便利与创意意象全面展开，不局限于字面重合。`,
+          `主题类型：${detectConceptGenre(theme, specificContent)}；优先展开维度：${activeDimensionsFor(detectConceptGenre(theme, specificContent)).join('、')}。`,
+          `请按通用发散法（属于什么→组成→同类→场所→行为→特征→机理→价值→人文→引申→提问→别称）逐层追问，输出全部 ${ALL_CONCEPT_DIMENSIONS.length} 个维度的完整概念语义网络 JSON，尤其不要遗漏零字面重合的强相关词、人物作品、议题提问与单字/外文词。`,
+        ].filter(Boolean).join('\n') },
+      ],
+      { temperature: 0.8, timeoutMs: Math.min(config.timeoutMs, 120000), signal }
+    )
+  } catch {
+    return null
+  }
+  if (!content) return null
+  try {
     const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i)
     const body = (fenced ? fenced[1] : content).trim()
     const start = body.indexOf('{')
@@ -474,9 +467,6 @@ export async function requestConceptNetwork(
     return { core: theme.trim(), terms, source: 'model' }
   } catch {
     return null
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', onAbort)
   }
 }
 

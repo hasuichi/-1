@@ -42,6 +42,89 @@ function plainLanguage(text: string, hasCharacter: boolean): string {
     .trim()
 }
 
+// 把书面分镜腔换成日常说法：先把术语/抽象词替换成具体物件与动作，再删构图套话与残句
+const BRIEF_HUMAN_DICT: Array<[RegExp, string]> = [
+  [/针织织物|针织衣料/g, '毛衣'],
+  [/木质坐具|木质座椅|木制坐具/g, '木椅'],
+  [/坐具|座椅/g, '椅子'],
+  [/盛装器具|盛放器具|盛器/g, '杯子'],
+  [/水平承托面|圆形承托面|承托面|支承面/g, '桌面'],
+  [/静置于|静置在|静止于|静止在/g, '放在'],
+  [/静置不动|静静停在原处|停稳在原处/g, '停着没动'],
+  [/水汽|水蒸气/g, '热气'],
+  [/被沿[^，。；]{0,6}边缘/g, '顺着边'],
+  [/沿[^，。；]{0,6}边缘|沿边|顺着边缘/g, '在边上'],
+  [/整齐的陈设里出现了一处极轻的偏移/g, '摆好的东西被挪了一点'],
+  [/为了抹平偏移/g, '想把位置摆正'],
+  [/另一件东西被牵动/g, '另一件也跟着动了'],
+  [/偏移的源头终于被碰到/g, '终于找到了挪动的原因'],
+  [/物件被重新安放，秩序换了定义/g, '东西重新摆好，位置跟开头不一样了'],
+  [/置于开阔处/g, '放在空着的地方'],
+  [/顺着这处[^，。；]{0,6}翻找/g, '顺着印子找'],
+  [/被?(?:映出|照出)邻近的形状/g, '旁边亮了起来'],
+  [/能印证旧事的东西/g, '能说明旧事的东西'],
+  [/旧痕|浅痕/g, '旧印子'],
+  [/与[^，。；]{1,10}之间留出匀称的空隙/g, '和旁边的隔开了点'],
+  [/整齐的陈设|陈设/g, '摆好的东西'],
+  [/极轻的偏移|偏移/g, '一点挪动'],
+  [/一道细线|一道新痕|压在下面的旧痕/g, '一道印子'],
+  [/物件/g, '东西'],
+  [/缓缓升腾|轻轻升腾|慢慢升腾|升腾|袅袅升起/g, '冒出来'],
+  [/缓缓散开|轻轻散开|慢慢散开|弥散|蔓延/g, '散开'],
+  [/[^，。；]{0,6}(?:边缘外形|边缘轮廓|边线|轮廓|边缘)[^，。；]{0,4}(?:显出|呈现)(?:肌理|纹理|质感)/g, '边上能看出纹路'],
+  [/在[^，。；]{0,8}(?:斜光|侧光|柔光|光照|逆光|光)[^，。；]*(?=，|。|；|$)/g, ''],
+  [/显出肌理|显出纹理|呈现肌理|显出质感/g, '能看出纹路'],
+  [/边缘外形|边缘轮廓|边线|轮廓|边缘/g, '边儿'],
+  [/肌理|纹理|质感/g, '纹路'],
+  [/形成前后两层|形成前后层次|叠成前后两层|前后两层|前后层次|层次分明/g, '一前一后'],
+  [/与[^，。；]{1,10}形成[^，。；]{0,4}呼应|与[^，。；]{1,10}形成[^，。；]{0,4}对照/g, '和旁边的对着'],
+  [/形成明确呼应|形成新的对照|形成明确对照|形成呼应|形成对照/g, ''],
+  [/映出|倒映/g, '照出'],
+  [/泛起一圈细纹|泛起细纹/g, '起了点波纹'],
+  [/留白|空旷处/g, '空着的地方'],
+  [/位于画面一侧|位于远端/g, '在一旁'],
+  [/焦点|陪衬|母题|构图|景深|景别|光影|纵深|视觉中心|空间关系|位置关系|位置变化|材质层次|前后关系|位置被确认|位置明确|间距清楚|清晰可辨|层次清楚/g, ''],
+]
+
+// 纯构图套话残句：删掉后不留「在旁，、，位置变了」这类没头没尾的碎句
+const BRIEF_EMPTY_CLAUSE = /^(?:在旁|旁边|一前一后|位置变了|停着没动|对着|和旁边的对着|空着的地方|边儿|四周空着|轻轻|慢慢|散开|冒出来|照出|泛着微光)$/
+const BRIEF_ABSTRACT_NOUN = /焦点|陪衬|母题|构图|景深|景别|光影|纵深|视觉中心|空间|位置|层次|关系|轮廓|肌理|偏移|陈设|秩序|源头|齐平|匀称|空隙|定义|牵动|抹平|一处|这道|另一件/
+
+function tidyBrief(text: string): string {
+  return text
+    .replace(/[。！？]+$/g, '')
+    .replace(/轻轻慢慢|慢慢轻轻|轻轻轻轻/g, '轻轻')
+    .split(/[，,；;、]/)
+    .map(c => c.trim())
+    .filter(c => c && c.length > 1 && !BRIEF_EMPTY_CLAUSE.test(c))
+    .join('，')
+    .replace(/[，,]{2,}/g, '，')
+    .replace(/^[，,、\s]+|[，,、\s]+$/g, '')
+    .trim()
+}
+
+export function humanizeBrief(text: string, hasCharacter: boolean): string {
+  let processed = text
+  for (const [re, rep] of BRIEF_HUMAN_DICT) processed = processed.replace(re, rep)
+  let out = tidyBrief(plainLanguage(processed, hasCharacter))
+  // 若替换掉术语后仍是抽象分镜腔，从已口语化的文本抽取具象名词，给出自然且随镜头变化的兜底句
+  if (out.length < 5 || BRIEF_ABSTRACT_NOUN.test(out)) {
+    const nouns = extractNounPhrases(processed)
+      .filter(n => !BRIEF_ABSTRACT_NOUN.test(n) && !/放回|回原处|开阔处|空着的地方|置于/.test(n) && !/^(?:回|放|按|挪|翻|推|收|贴|先)/.test(n))
+      .slice(0, 2)
+    const seed = Array.from(text).reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
+    const templates = [
+      (a: string, b: string) => (b ? `${a}和${b}换了位置` : `${a}被轻轻挪了一下`),
+      (a: string, b: string) => (b ? `${a}被挪到了${b}旁边` : `${a}被轻轻挪了一下`),
+      (a: string, b: string) => (b ? `${a}和${b}之间空出了一块地方` : `${a}放在空着的地方`),
+    ]
+    const tpl = templates[seed % templates.length]
+    out = nouns.length ? tpl(nouns[0], nouns[1] || '') : '画面里的东西位置变了'
+  }
+  if (out.length > 45) out = tidyBrief(out.slice(0, 44))
+  return out ? `${out.replace(/[。！？，,、\s]+$/, '')}。` : ''
+}
+
 // 画面简述：用一句通俗易懂的话解释「这一镜看到了什么」，不含专业术语，优先级最高
 export function buildShotBrief(beat: ScriptBeat, hasCharacter: boolean): string {
   const clauses = beat.action.split(/[，；]/).map(s => s.trim()).filter(Boolean)
@@ -61,10 +144,8 @@ export function buildShotBrief(beat: ScriptBeat, hasCharacter: boolean): string 
     const merged = `${trimEndPunctuation(brief)}，${trimEndPunctuation(cue)}`
     brief = merged.length <= 40 ? merged : brief
   }
-  brief = plainLanguage(brief, hasCharacter)
-  if (brief.length > 40) brief = simplified[0] || plainLanguage(beat.focus, hasCharacter)
-  if (brief.length > 40) brief = `${brief.slice(0, 38)}`
-  if (!/[。！？]$/.test(brief)) brief += '。'
+  brief = humanizeBrief(brief, hasCharacter)
+  if (!brief || brief.length < 5) brief = humanizeBrief(simplified[0] || beat.focus, hasCharacter)
   return brief
 }
 
@@ -192,8 +273,7 @@ export function deriveBriefFromVisual(description: string, hasCharacter: boolean
   if (hasCharacter) brief = brief.replace(/一名[^，。；]*(?:的人物|人物)/, '人物')
   else brief = brief.replace(/^人物/, '')
   if (brief.length > 46) brief = trimEndPunctuation(first || brief)
-  if (brief.length > 46) brief = `${brief.slice(0, 44)}…`
-  return brief ? `${brief}。` : ''
+  return humanizeBrief(brief, hasCharacter)
 }
 
 function bigrams(text: string): Set<string> {

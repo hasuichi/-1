@@ -34,6 +34,7 @@ import {
   buildPromptSuggestion,
   buildShotBrief,
   deriveBriefFromVisual,
+  humanizeBrief,
 } from './shotBrief'
 
 export function arcOf(progress: number): Arc {
@@ -531,7 +532,7 @@ export function refineStoryboard(
         description = description.replace(re, rep)
       })
       description = sanitizeVisualDescription(description, sanityOpts)
-      if (!brief.trim()) brief = deriveBriefFromVisual(description, sb.meta.hasCharacter)
+      brief = humanizeBrief(brief || deriveBriefFromVisual(description, sb.meta.hasCharacter), sb.meta.hasCharacter)
       const visual = `${brief}；${description}`
       // 简述与纠错后的描述共同决定景别、运镜与光线
       shotSize = adaptShotSizeToVisual(visual, arc, profile, category, recentSizes.slice(-2))
@@ -593,7 +594,10 @@ export function refineStoryboard(
         .replace(/，。/g, '。')
     }
     if (visualRebuilt) {
-      brief = beat ? buildShotBrief(beat, sb.meta.hasCharacter) : deriveBriefFromVisual(description, sb.meta.hasCharacter)
+      brief = humanizeBrief(
+        beat ? buildShotBrief(beat, sb.meta.hasCharacter) : deriveBriefFromVisual(description, sb.meta.hasCharacter),
+        sb.meta.hasCharacter
+      )
       const visual = `${brief}；${description}`
       shotSize = adaptShotSizeToVisual(visual, arc, profile, category)
       cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, sb.globalVisual.seed, i + pass)

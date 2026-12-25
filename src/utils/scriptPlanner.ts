@@ -1511,7 +1511,7 @@ export async function buildScriptPlanAsync(
         focus: b.focus, supporting: b.supporting, action: b.action, effect: b.effect, cause: b.cause,
       })),
     },
-    params, analysis, category, count, selected, durations
+    params, analysis, category, count, selected, durations, research?.usageNotes || []
   )
   let polishOk = false
   for (let attempt = 0; attempt < 2; attempt++) {

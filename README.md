@@ -1,6 +1,6 @@
 # AI 分镜脚本工坊
 
-一个基于 React + TypeScript + Vite 的分镜脚本生成网站：输入主题与具体内容，自动完成主题解析、内部剧本规划、分镜拆解、画面简述与三级联动、时长对齐、导出与重新生成；支持联网内容建议与外接 OpenAI 兼容模型增强。
+一个基于 React + TypeScript + Vite 的分镜脚本生成网站：输入主题与具体内容，自动完成主题解析、内部剧本规划、分镜拆解、画面简述与三级联动、时长对齐、导出与重新生成；支持联网内容建议与外接国内大模型增强（默认 DeepSeek，OpenAI 兼容协议）。
 
 ## 本地运行与修改
 
@@ -30,7 +30,22 @@ npm run preview
 
 ## 出图引擎与质量档位
 
-- **出图引擎**：在输入页「出图引擎」中可切换免费 FLUX（免 Key）、Pollinations 高清模型（Z-Image / FLUX.1.1 Pro）或任意 OpenAI 兼容 `/images/generations` 接口；正向提示词与 `negative_prompt` 分离传递，高清接口出错自动回退免费 FLUX。配置保存在浏览器本地。
+- **出图引擎**：在输入页「出图引擎」中可切换免费 FLUX（免 Key）、Pollinations 高清模型（Z-Image / FLUX.1.1 Pro）或 OpenAI 兼容 `/images/generations` 接口；正向提示词与 `negative_prompt` 分离传递，高清接口出错自动回退免费 FLUX。配置保存在浏览器本地。
+
+## 外接大模型接入（唯一接入层）
+
+所有文本对话与兼容生图请求统一经过 `src/llm/client.ts`，业务代码不再直接请求 OpenAI。默认供应商为 **DeepSeek**，`PROVIDER` 由环境变量 `VITE_LLM_PROVIDER` 控制，接入层内部映射 `base_url` 与默认模型：
+
+| PROVIDER | 默认 base_url | 默认对话模型 | 支持兼容生图 |
+| --- | --- | --- | --- |
+| `deepseek`（默认） | `https://api.deepseek.com` | `deepseek-flash` | 否 |
+| `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | 是（`qwen-image-3.0-pro`） |
+| `glm` | `https://open.bigmodel.cn/api/paas/v4` | `glm-5.4` | 是（`glm-image`） |
+| `kimi` | `https://api.moonshot.cn/v1` | `kimi-k3.1-pro` | 否 |
+
+配置模板见 `.env.example`；真实 `.env` 已加入 `.gitignore`，不会提交到 Git。接入层统一提供 60 秒默认超时、最多 2 次指数退避重试和中文错误提示；剧本写作沿用它原有的 300 秒超时覆盖默认值。
+
+> **公开部署安全提示**：本项目是纯静态前端站点，任何 `VITE_` 开头的环境变量都会在构建时被写进浏览器 JS 产物。因此公开发布到 GitHub Pages 时**不要在构建环境（含 GitHub Actions Secrets）填写 `VITE_LLM_API_KEY`**；API Key 请在页面「外接 AI 配置」中填写，只保存在你自己的浏览器本地。若需要服务端托管密钥，须另加代理后端，本次接入层替换不引入新框架或后端。
 - **质量档位**：标准质量已对齐原「深度打磨 30 分钟」档（15 轮精修）；深度打磨支持 30–120 分钟（最多 60 轮）。
 
 ## 主要目录

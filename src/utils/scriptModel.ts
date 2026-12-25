@@ -1,7 +1,8 @@
 import type { GenerateParams, ScriptModelConfig, Storyboard } from '../types'
+import { chatCompletion, getLlmDefaults } from '../llm/client'
 import type { Arc, ThemeAnalysis } from './cinematography'
 import type { VideoCategoryProfile } from './videoCategories'
-import { buildPromptSuggestion } from './shotBrief'
+import { buildPromptSuggestion, humanizeBrief } from './shotBrief'
 import { buildPrompt, type PromptContext } from './prompt'
 import { sanitizeVisualDescription } from './visualSanity'
 import { SCRIPT_RULES_TEXT, analyzeElementRoles, listAssumptions } from './scriptRules'
@@ -15,14 +16,18 @@ export type { ScriptModelConfig } from '../types'
 
 const STORAGE_KEY = 'storyboard_script_model_config_v1'
 
+// 默认地址与模型统一由接入层按 PROVIDER 映射，不再硬编码 OpenAI 配置
+const LLM_DEFAULTS = getLlmDefaults()
+
 export const DEFAULT_SCRIPT_MODEL: ScriptModelConfig = {
   enabled: true,
   useForScript: true,
   useForStoryboard: false,
-  baseUrl: 'https://api.openai.com/v1',
+  baseUrl: LLM_DEFAULTS.baseUrl,
   apiKey: '',
-  model: 'gpt-4o-mini',
+  model: LLM_DEFAULTS.model,
   temperature: 0.7,
+  // 沿用项目原有的 300 秒剧本生成超时，覆盖接入层 60 秒默认值
   timeoutMs: 300000,
 }
 
@@ -31,14 +36,19 @@ export function loadScriptModelConfig(): ScriptModelConfig {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...DEFAULT_SCRIPT_MODEL }
     const parsed = JSON.parse(raw) as Partial<ScriptModelConfig>
+    // 旧版 OpenAI 地址与模型名自动迁移到当前 PROVIDER 的默认配置
+    const legacyBaseUrl = typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() === 'https://api.openai.com/v1'
+    const legacyModel = typeof parsed.model === 'string' && /^gpt-/.test(parsed.model.trim())
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
       // 旧配置默认沿用「外接模型写剧本」，分镜写作默认关闭由用户按需开启
       useForScript: typeof parsed.useForScript === 'boolean' ? parsed.useForScript : true,
       useForStoryboard: Boolean(parsed.useForStoryboard),
-      baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : DEFAULT_SCRIPT_MODEL.baseUrl,
+      baseUrl: legacyBaseUrl ? DEFAULT_SCRIPT_MODEL.baseUrl
+        : (typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : DEFAULT_SCRIPT_MODEL.baseUrl),
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
-      model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_SCRIPT_MODEL.model,
+      model: legacyModel ? DEFAULT_SCRIPT_MODEL.model
+        : (typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_SCRIPT_MODEL.model),
       temperature: typeof parsed.temperature === 'number' && parsed.temperature >= 0 && parsed.temperature <= 2
         ? parsed.temperature : DEFAULT_SCRIPT_MODEL.temperature,
       // 旧默认 60 秒自动升级到 300 秒；用户自定义的其他值保持不变
@@ -158,7 +168,7 @@ export function buildModelPrompt(
   count: number,
   arcs: Arc[],
   selected: string[],
-  research?: { context: string; nouns: string[] },
+  research?: { context: string; nouns: string[]; usageNotes?: string[] },
   durations?: number[]
 ): string {
   const hasCharacter = params.hasCharacter ?? true
@@ -185,6 +195,9 @@ export function buildModelPrompt(
       : '',
     listAssumptions(params, analysis, category.label).length
       ? `合理假设（不得写成既定事实）：${listAssumptions(params, analysis, category.label).join('；')}` : '',
+    research?.usageNotes?.length
+      ? `已选关键词联网核验结果（必须严格按此词性与叙事功能正确运用，不得当物件摆放或喊口号）：${research.usageNotes.join('；')}`
+      : '',
     research?.context ? `联网检索参考资料（仅作真实性参考，不得偏离主题）：${research.context}` : '',
     buildCraftPrompt(params.videoCategory || '电影', hasCharacter, count),
     `文学落笔要求：每个 action 写「一处具体动作 + 一个空间上可信的可见细节」，每个 effect 写这一动作留下的物质或光影痕迹；用留白与潜台词代替情绪词，长短句随镜头时长变化，结尾以细节呼应开篇。`,
@@ -210,7 +223,8 @@ export function buildModelPolishPrompt(
   category: VideoCategoryProfile,
   count: number,
   selected: string[],
-  durations?: number[]
+  durations?: number[],
+  usageNotes: string[] = []
 ): string {
   const hasCharacter = params.hasCharacter !== false
   const { narratives } = splitKeywords(selected)
@@ -221,6 +235,7 @@ export function buildModelPolishPrompt(
     params.specificContent ? `具体内容要求（优先级仅次于主题，必须逐镜落实）：${params.specificContent}` : '',
     `视频分类：${category.label}；人物设置：${hasCharacter ? `有人物「${analysis.subjectLook}」` : '无人物，不得出现任何人物痕迹'}`,
     selected.length ? `关键词（按词性正确运用，不得当作物件名或口号）：${selected.join('、')}` : '',
+    usageNotes.length ? `关键词联网核验用法（逐条落实）：${usageNotes.join('；')}` : '',
     narratives.length ? `其中非物件关键词（动作/情绪/氛围/关系/地域文化/人物作品/节目衍生/技艺机理/审美价值/身体器官与生理需求/议题提问）须化为具体可见行为、间距、留白、纸面物证或前后镜状态对照，不得当作物件搬动或口号喊出：${narratives.join('、')}` : '',
     `共 ${count} 镜${durations?.length === count ? `，逐镜时长：${durations.join('、')} 秒` : ''}；相邻镜不得复用相同 focus 或动作句式。`,
     '',
@@ -244,40 +259,15 @@ export async function requestScriptFromModel(
   userPrompt: string,
   signal?: AbortSignal
 ): Promise<string> {
-  const base = config.baseUrl.replace(/\/+$/, '')
-  const endpoint = /\/chat\/completions$/.test(base) ? base : `${base}/chat/completions`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), config.timeoutMs)
-  const onAbort = () => controller.abort()
-  signal?.addEventListener('abort', onAbort)
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        model: config.model,
-        temperature: config.temperature,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-      signal: controller.signal,
-    })
-    if (!res.ok) throw new Error(`剧本模型返回 ${res.status}`)
-    const json = await res.json() as {
-      choices?: Array<{ message?: { content?: string } }>
-    }
-    const content = json?.choices?.[0]?.message?.content
-    if (!content || typeof content !== 'string') throw new Error('剧本模型未返回内容')
-    return content
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', onAbort)
-  }
+  // 统一走接入层：超时、指数退避重试与中文错误提示由 src/llm/client.ts 负责
+  return chatCompletion(
+    config,
+    [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: userPrompt },
+    ],
+    { temperature: config.temperature, timeoutMs: config.timeoutMs, signal }
+  )
 }
 
 // ---------- 分镜脚本外接 AI 创作：画面简述 / 画面描述 / 台词旁白 / 音效 / 光线 ----------
@@ -296,7 +286,9 @@ ${LITERARY_CRAFT}
 ${CINEMATIC_KNOWLEDGE}
 
 专业写作准则（逐镜必须遵守）：
-1. 画面简述（brief）：用一句通俗、日常、谁都能听懂的话说清「这一镜里有什么、正在发生什么」，不堆修饰、不写技术词、不写心理评价，20–45 字。它是全片最高优先级，画面描述、景别、运镜、光线与提示词都要服从它。
+1. 画面简述（brief）：用一句通俗、日常、谁都能听懂的「人话」说清「这一镜里有什么、正在发生什么」，像向没看过剧本的人随口描述，不堆修饰、不写技术词、不写心理评价、不写文学腔，15–45 字。它是全片最高优先级，画面描述、景别、运镜、光线与提示词都要服从它。
+   好例：「毛衣搭在木椅背上，袖口垂下来。」「一杯温水放在桌上，冒着热气。」「羊低头在草地上吃草，远处是山。」
+   差例：「针织织物与木质坐具形成前后层次，边缘轮廓在斜光下显出肌理。」「盛装器具静置于水平承托面，水汽沿边缘缓缓升腾。」（这些是分镜术语，不是人话，严禁写出）
 2. 画面描述（description）：只写镜框内可见的具象动作、物件状态与物理可信细节，动作与结果分句写清，长短句随单镜时长变化（3 秒及以内只写一个简短动作，长镜才补一处细节）。用白描与留白，禁止「位置被确认」「清晰可辨」「间距清楚」「边角与接缝」「提供支点」等机械套话，禁止「运镜、机位、镜头、光线、色调、转场、特效、旁白、氛围、情绪、美感、象征、隐喻」等元指令词。固定建筑、路面、台阶、栏杆不可被推挪或倾倒；水面只可写涟漪、波纹、倒影，不得写压痕、接缝或刻痕。
 3. 台词与旁白（dialogue）：
    - 有人物时写角色真正会说出口的短句，须符合人物身份、处境与当下关系，带潜台词与停顿，可留没说破的部分；严禁照念画面动作、严禁背主题口号、严禁解释情绪或讲道理；同一人物前后语气连贯，不突然知道不该知道的信息。
@@ -312,7 +304,8 @@ shots 数量必须与输入镜数完全一致，顺序一一对应。`
 export function buildModelStoryboardPrompt(
   sb: Storyboard,
   category: VideoCategoryProfile,
-  beats?: Array<{ focus?: string; supporting?: string; action?: string; effect?: string; cause?: string; themeBeat?: string }>
+  beats?: Array<{ focus?: string; supporting?: string; action?: string; effect?: string; cause?: string; themeBeat?: string }>,
+  usageNotes: string[] = []
 ): string {
   const hasCharacter = sb.meta.hasCharacter
   const lines = [
@@ -323,6 +316,7 @@ export function buildModelStoryboardPrompt(
     `画面主体：${hasCharacter ? `有人物，形象为「${sb.globalVisual.character}」，人物外貌与道具须跨镜统一` : '无人物，全程不得出现任何人物、人脸、手部或人形痕迹'}`,
     `整体视觉：${sb.globalVisual.scene}；${sb.globalVisual.colorTone}；${sb.globalVisual.styleKeywords.join('、')}`,
     `已选关键词：${sb.meta.selectedSuggestions.join('、') || '无'}`,
+    usageNotes.length ? `关键词联网核验用法（按此落位，不得当物件摆放或喊口号）：${usageNotes.join('；')}` : '',
     `共 ${sb.shots.length} 镜，逐镜信息与草稿如下（请在此基础上逐镜创作，不要改动时长与顺序）：`,
     '',
     ...sb.shots.map((s, i) => {
@@ -366,38 +360,15 @@ export async function requestStoryboardFromModel(
   userPrompt: string,
   signal?: AbortSignal
 ): Promise<string> {
-  const base = config.baseUrl.replace(/\/+$/, '')
-  const endpoint = /\/chat\/completions$/.test(base) ? base : `${base}/chat/completions`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), config.timeoutMs)
-  const onAbort = () => controller.abort()
-  signal?.addEventListener('abort', onAbort)
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        model: config.model,
-        temperature: Math.min(config.temperature, 0.9),
-        messages: [
-          { role: 'system', content: STORYBOARD_SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-      signal: controller.signal,
-    })
-    if (!res.ok) throw new Error(`分镜模型返回 ${res.status}`)
-    const json = await res.json() as { choices?: Array<{ message?: { content?: string } }> }
-    const content = json?.choices?.[0]?.message?.content
-    if (!content || typeof content !== 'string') throw new Error('分镜模型未返回内容')
-    return content
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', onAbort)
-  }
+  // 统一走接入层：保留原有 0.9 温度上限与返回字符串契约
+  return chatCompletion(
+    config,
+    [
+      { role: 'system', content: STORYBOARD_SYSTEM_PROMPT },
+      { role: 'user', content: userPrompt },
+    ],
+    { temperature: Math.min(config.temperature, 0.9), timeoutMs: config.timeoutMs, signal }
+  )
 }
 
 // 将外接模型创作结果合并到分镜表，保留程序校准的时长/景别/运镜/剪辑，并同步画面简述→描述→提示词链路
@@ -414,7 +385,7 @@ export function applyModelStoryboard(
   const shots = sb.shots.map((s, i) => {
     const row = rows[i]
     if (!row?.brief || !row?.description) return s
-    const brief = row.brief.trim().slice(0, 90)
+    const brief = humanizeBrief(row.brief.trim(), sb.meta.hasCharacter) || row.brief.trim().slice(0, 45)
     const description = sanitizeVisualDescription(row.description.trim(), {
       shotSize: s.shotSize,
       focus: s.description.slice(0, 6),
