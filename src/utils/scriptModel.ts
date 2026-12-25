@@ -1,6 +1,9 @@
-import type { GenerateParams, ScriptModelConfig } from '../types'
+import type { GenerateParams, ScriptModelConfig, Storyboard } from '../types'
 import type { Arc, ThemeAnalysis } from './cinematography'
 import type { VideoCategoryProfile } from './videoCategories'
+import { buildPromptSuggestion } from './shotBrief'
+import { buildPrompt, type PromptContext } from './prompt'
+import { sanitizeVisualDescription } from './visualSanity'
 import { SCRIPT_RULES_TEXT, analyzeElementRoles, listAssumptions } from './scriptRules'
 import {
   CINEMATIC_KNOWLEDGE, LITERARY_CRAFT, NARRATIVE_CRAFT, SCREENWRITER_PERSONA,
@@ -14,6 +17,8 @@ const STORAGE_KEY = 'storyboard_script_model_config_v1'
 
 export const DEFAULT_SCRIPT_MODEL: ScriptModelConfig = {
   enabled: true,
+  useForScript: true,
+  useForStoryboard: false,
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
   model: 'gpt-4o-mini',
@@ -27,7 +32,10 @@ export function loadScriptModelConfig(): ScriptModelConfig {
     if (!raw) return { ...DEFAULT_SCRIPT_MODEL }
     const parsed = JSON.parse(raw) as Partial<ScriptModelConfig>
     return {
-      enabled: Boolean(parsed.enabled),
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+      // 旧配置默认沿用「外接模型写剧本」，分镜写作默认关闭由用户按需开启
+      useForScript: typeof parsed.useForScript === 'boolean' ? parsed.useForScript : true,
+      useForStoryboard: Boolean(parsed.useForStoryboard),
       baseUrl: typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim() ? parsed.baseUrl.trim() : DEFAULT_SCRIPT_MODEL.baseUrl,
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
       model: typeof parsed.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_SCRIPT_MODEL.model,
@@ -270,4 +278,167 @@ export async function requestScriptFromModel(
     clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
   }
+}
+
+// ---------- 分镜脚本外接 AI 创作：画面简述 / 画面描述 / 台词旁白 / 音效 / 光线 ----------
+export interface ModelStoryboardShot {
+  brief?: string
+  description?: string
+  dialogue?: string
+  audio?: string
+  lighting?: string
+}
+
+const STORYBOARD_SYSTEM_PROMPT = `你是三十年资深影视分镜师与对白指导，精通电影、广告、纪录片、宣传片与短视频的镜头语言、视听语法与表演潜台词。
+
+${LITERARY_CRAFT}
+
+${CINEMATIC_KNOWLEDGE}
+
+专业写作准则（逐镜必须遵守）：
+1. 画面简述（brief）：用一句通俗、日常、谁都能听懂的话说清「这一镜里有什么、正在发生什么」，不堆修饰、不写技术词、不写心理评价，20–45 字。它是全片最高优先级，画面描述、景别、运镜、光线与提示词都要服从它。
+2. 画面描述（description）：只写镜框内可见的具象动作、物件状态与物理可信细节，动作与结果分句写清，长短句随单镜时长变化（3 秒及以内只写一个简短动作，长镜才补一处细节）。用白描与留白，禁止「位置被确认」「清晰可辨」「间距清楚」「边角与接缝」「提供支点」等机械套话，禁止「运镜、机位、镜头、光线、色调、转场、特效、旁白、氛围、情绪、美感、象征、隐喻」等元指令词。固定建筑、路面、台阶、栏杆不可被推挪或倾倒；水面只可写涟漪、波纹、倒影，不得写压痕、接缝或刻痕。
+3. 台词与旁白（dialogue）：
+   - 有人物时写角色真正会说出口的短句，须符合人物身份、处境与当下关系，带潜台词与停顿，可留没说破的部分；严禁照念画面动作、严禁背主题口号、严禁解释情绪或讲道理；同一人物前后语气连贯，不突然知道不该知道的信息。
+   - 无人物时不写对白，旁白只补充画面无法直接表达的时间、因果或物证，写成有呼吸感的观察句，不重复画面、不写「位于一侧」「位置未变」等位置套话。
+   - 广告、宣传与推荐类只把卖点落在具体可感的细节上（材质、触感、工艺、使用场景），让观众自己体会优势，不喊「品质卓越」「从此不一样」等空泛口号。
+   - 若该镜不需要台词或旁白，填空字符串 ""，不要为凑数硬写。
+4. 音效（audio）：写具体可听的材质拟音、环境底噪与声源位置变化，与画面焦点一致，不写「背景音乐起」「音效加强」等笼统词。
+5. 光线（lighting）：只写自然可信的光源方向与质地（如「窗侧斜光」「阴天漫射光」），须贴合画面，不写机位、运镜或后期调色词。
+6. 严格只输出一个 JSON 对象，不要任何解释或 markdown 之外的文字：
+{"shots":[{"brief":"...","description":"...","dialogue":"...","audio":"...","lighting":"..."}]}
+shots 数量必须与输入镜数完全一致，顺序一一对应。`
+
+export function buildModelStoryboardPrompt(
+  sb: Storyboard,
+  category: VideoCategoryProfile,
+  beats?: Array<{ focus?: string; supporting?: string; action?: string; effect?: string; cause?: string; themeBeat?: string }>
+): string {
+  const hasCharacter = sb.meta.hasCharacter
+  const lines = [
+    `主题（全片唯一核心）：${sb.meta.theme}`,
+    sb.meta.specificContent ? `具体内容要求（优先级仅次于主题）：${sb.meta.specificContent}` : '',
+    sb.meta.mood ? `情绪基调（只能用画面与声音体现，不得直接写出情绪词）：${sb.meta.mood}` : '',
+    `视频分类：${category.label}（${category.structureHint}）；${category.narrationStyle}`,
+    `画面主体：${hasCharacter ? `有人物，形象为「${sb.globalVisual.character}」，人物外貌与道具须跨镜统一` : '无人物，全程不得出现任何人物、人脸、手部或人形痕迹'}`,
+    `整体视觉：${sb.globalVisual.scene}；${sb.globalVisual.colorTone}；${sb.globalVisual.styleKeywords.join('、')}`,
+    `已选关键词：${sb.meta.selectedSuggestions.join('、') || '无'}`,
+    `共 ${sb.shots.length} 镜，逐镜信息与草稿如下（请在此基础上逐镜创作，不要改动时长与顺序）：`,
+    '',
+    ...sb.shots.map((s, i) => {
+      const beat = beats?.[i]
+      return [
+        `第 ${i + 1} 镜｜${s.duration} 秒｜${s.shotSize}｜${s.cameraMove}`,
+        beat ? `剧本依据：焦点 ${beat.focus}／陪衬 ${beat.supporting}；动作 ${beat.action}；结果 ${beat.effect}；因果 ${beat.cause}` : '',
+        `草稿简述：${s.brief}`,
+        `草稿描述：${s.description}`,
+        `草稿台词/旁白：${s.dialogue || '（空）'}`,
+      ].filter(Boolean).join('\n')
+    }),
+    '',
+    '请按专业准则逐镜重写 brief、description、dialogue、audio、lighting，输出严格 JSON，shots 恰好 ' + sb.shots.length + ' 项。',
+  ]
+  return lines.filter(Boolean).join('\n')
+}
+
+export function parseModelStoryboard(raw: string, count: number): ModelStoryboardShot[] | null {
+  const block = extractJsonBlock(raw)
+  if (!block) return null
+  try {
+    const json = JSON.parse(block) as { shots?: unknown }
+    if (!Array.isArray(json.shots) || json.shots.length !== count) return null
+    const out: ModelStoryboardShot[] = json.shots.map(item => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+      const str = (k: string) => typeof obj[k] === 'string' ? (obj[k] as string).trim() : undefined
+      return {
+        brief: str('brief'), description: str('description'),
+        dialogue: str('dialogue'), audio: str('audio'), lighting: str('lighting'),
+      }
+    })
+    return out.every(s => s.brief && s.description) ? out : null
+  } catch {
+    return null
+  }
+}
+
+export async function requestStoryboardFromModel(
+  config: ScriptModelConfig,
+  userPrompt: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const base = config.baseUrl.replace(/\/+$/, '')
+  const endpoint = /\/chat\/completions$/.test(base) ? base : `${base}/chat/completions`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), config.timeoutMs)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort)
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model: config.model,
+        temperature: Math.min(config.temperature, 0.9),
+        messages: [
+          { role: 'system', content: STORYBOARD_SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: controller.signal,
+    })
+    if (!res.ok) throw new Error(`分镜模型返回 ${res.status}`)
+    const json = await res.json() as { choices?: Array<{ message?: { content?: string } }> }
+    const content = json?.choices?.[0]?.message?.content
+    if (!content || typeof content !== 'string') throw new Error('分镜模型未返回内容')
+    return content
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+// 将外接模型创作结果合并到分镜表，保留程序校准的时长/景别/运镜/剪辑，并同步画面简述→描述→提示词链路
+export function applyModelStoryboard(
+  sb: Storyboard,
+  rows: ModelStoryboardShot[]
+): Storyboard {
+  const promptContext: PromptContext = {
+    theme: sb.meta.theme,
+    specificContent: sb.meta.specificContent,
+    mood: sb.meta.mood,
+    selectedSuggestions: sb.meta.selectedSuggestions,
+  }
+  const shots = sb.shots.map((s, i) => {
+    const row = rows[i]
+    if (!row?.brief || !row?.description) return s
+    const brief = row.brief.trim().slice(0, 90)
+    const description = sanitizeVisualDescription(row.description.trim(), {
+      shotSize: s.shotSize,
+      focus: s.description.slice(0, 6),
+      supporting: '',
+      hasCharacter: sb.meta.hasCharacter,
+    })
+    const dialogue = row.dialogue === undefined ? s.dialogue : row.dialogue.trim().slice(0, 80)
+    const audio = row.audio ? row.audio.trim().slice(0, 120) : s.audio
+    const lighting = row.lighting ? row.lighting.trim().slice(0, 60) : s.lighting
+    return {
+      ...s,
+      brief,
+      description,
+      dialogue,
+      audio,
+      lighting,
+      promptSuggestion: buildPromptSuggestion(brief, s.shotSize, s.cameraMove, lighting, description),
+      prompt: buildPrompt(
+        { brief, shotSize: s.shotSize, cameraMove: s.cameraMove, description, lighting },
+        sb.globalVisual,
+        sb.meta.aspectRatio,
+        promptContext
+      ),
+    }
+  })
+  return { ...sb, shots }
 }

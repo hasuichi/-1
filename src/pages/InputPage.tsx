@@ -331,9 +331,12 @@ export default function InputPage({ onSuccess }: Props) {
       setError(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
       return
     }
-    if (!scriptModelConfig.enabled || !scriptModelConfig.apiKey.trim() || !scriptModelConfig.model.trim()) {
+    const model = scriptModelConfig
+    const modelReady = Boolean(model.enabled && model.apiKey.trim() && model.model.trim())
+    const needsModel = model.enabled && (model.useForScript !== false || Boolean(model.useForStoryboard))
+    if (needsModel && !modelReady) {
       setScriptModelOpen(true)
-      setError('剧本必须由外接模型打磨生成：请启用外接模型并填写接口地址、模型名称与 API Key')
+      setError('已启用外接 AI 写作：请填写接口地址、模型名称与 API Key；若不需要可关闭对应开关改用本地生成')
       return
     }
 
@@ -883,9 +886,9 @@ export default function InputPage({ onSuccess }: Props) {
                   className="mt-0.5 accent-primary"
                 />
                 <span className="text-xs text-slate-200 leading-relaxed">
-                  <span className="font-semibold">外接模型打磨剧本（必需）</span>
+                  <span className="font-semibold">启用外接 AI 创作（可选）</span>
                   <span className="block text-muted mt-0.5">
-                    必须由 OpenAI 兼容接口完成「构思 → 逐镜打磨」两轮剧本生成；接口不可用时明确报错，不降级为本地剧本
+                    可按需分别用于剧本写作与分镜脚本写作；全部关闭时走本地程序规则生成，不要求 API Key
                   </span>
                 </span>
               </label>
@@ -896,6 +899,37 @@ export default function InputPage({ onSuccess }: Props) {
               >
                 {scriptModelOpen ? '收起' : '配置'}
               </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-7 pt-1">
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={scriptModelConfig.enabled && scriptModelConfig.useForScript !== false}
+                  disabled={!scriptModelConfig.enabled}
+                  onChange={e => updateScriptModel({ useForScript: e.target.checked })}
+                  className="mt-0.5 accent-primary disabled:opacity-40"
+                />
+                <span className="text-[11px] text-slate-300 leading-relaxed">
+                  用外接 AI 写作剧本
+                  <span className="block text-muted">「构思 → 逐镜打磨」两轮；关闭则走本地戏剧骨架</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={scriptModelConfig.enabled && scriptModelConfig.useForStoryboard}
+                  disabled={!scriptModelConfig.enabled}
+                  onChange={e => {
+                    updateScriptModel({ useForStoryboard: e.target.checked })
+                    if (e.target.checked) setScriptModelOpen(true)
+                  }}
+                  className="mt-0.5 accent-primary disabled:opacity-40"
+                />
+                <span className="text-[11px] text-slate-300 leading-relaxed">
+                  用外接 AI 创作分镜脚本
+                  <span className="block text-muted">逐镜重写简述、画面描述、台词旁白、音效与光线</span>
+                </span>
+              </label>
             </div>
             {scriptModelOpen && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">

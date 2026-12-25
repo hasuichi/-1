@@ -134,6 +134,8 @@ export interface Storyboard {
 
 export interface ScriptModelConfig {
   enabled: boolean
+  useForScript: boolean       // 剧本写作是否使用外接 AI
+  useForStoryboard: boolean   // 分镜脚本写作是否使用外接 AI
   baseUrl: string
   apiKey: string
   model: string

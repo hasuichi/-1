@@ -14,7 +14,11 @@ import {
   refineStoryboard,
   resolveShotCount,
 } from './utils/storyboardEngine'
-import { buildScriptPlanAsync } from './utils/scriptPlanner'
+import { buildScriptPlan, buildScriptPlanAsync } from './utils/scriptPlanner'
+import {
+  applyModelStoryboard, buildModelStoryboardPrompt, parseModelStoryboard,
+  requestStoryboardFromModel,
+} from './utils/scriptModel'
 import { researchForScript, researchForStoryboard } from './utils/scriptResearch'
 import {
   buildAssociatedElements, buildThemeSupplementPool, expandFromSelectedKeywords,
@@ -91,13 +95,19 @@ async function generateWithQuality(
     )
     : []
   const scriptParams: GenerateParams = { ...params, extraItems }
-  const scriptPlan = await buildScriptPlanAsync(
-    scriptParams, analysis, category, shotCount, arcs, selected, params.scriptModel,
-    stage => report(stage, stage.includes('外接模型') ? 18 : 24),
-    undefined,
-    { ...scriptResearch, nouns: Array.from(new Set([...scriptResearch.nouns, ...extraItems])) },
-    distributeDuration(params.duration, shotCount)
-  )
+  const model = params.scriptModel
+  const modelReady = Boolean(model?.enabled && model.apiKey.trim() && model.model.trim())
+  const useModelForScript = modelReady && model?.useForScript !== false
+  const useModelForStoryboard = modelReady && Boolean(model?.useForStoryboard)
+  const durations = distributeDuration(params.duration, shotCount)
+  const research = { ...scriptResearch, nouns: Array.from(new Set([...scriptResearch.nouns, ...extraItems])) }
+  const scriptPlan = useModelForScript && model
+    ? await buildScriptPlanAsync(
+      scriptParams, analysis, category, shotCount, arcs, selected, model,
+      stage => report(stage, stage.includes('外接模型') ? 18 : 24),
+      undefined, research, durations
+    )
+    : buildScriptPlan(scriptParams, analysis, category, shotCount, arcs, selected, research.nouns, durations)
   if (!scriptPlan || !scriptPlan.beats.length) throw new Error('剧本构建失败，无法拆解分镜')
   await sleep(320)
 
@@ -118,6 +128,26 @@ async function generateWithQuality(
   report('正在将剧本拆解为分镜脚本', 52)
   await sleep(260)
   let sb = createDraftStoryboard(effectiveParams, analysis, profile, category, scriptPlan)
+
+  // 可选：由外接 AI 逐镜创作分镜脚本（画面简述/描述/台词旁白/音效/光线），失败时明确报错
+  if (useModelForStoryboard && model) {
+    const storyboardPrompt = buildModelStoryboardPrompt(sb, category, scriptPlan.beats)
+    let rows = null
+    let lastError = ''
+    for (let attempt = 0; attempt < 2; attempt++) {
+      report(attempt === 0 ? '正在由外接模型创作分镜脚本' : '正在重试外接模型分镜创作', 56)
+      try {
+        const raw = await requestStoryboardFromModel(model, storyboardPrompt)
+        rows = parseModelStoryboard(raw, sb.shots.length)
+        if (rows) break
+        lastError = '模型返回的镜头数或字段不完整'
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : '分镜模型请求失败'
+      }
+    }
+    if (!rows) throw new Error(`外接模型分镜创作失败：${lastError}（请检查接口地址、模型名称与 API Key）`)
+    sb = applyModelStoryboard(sb, rows)
+  }
 
   const passes = qualityPasses(params)
   for (let pass = 1; pass <= passes; pass++) {
