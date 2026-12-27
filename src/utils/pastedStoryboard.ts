@@ -2,14 +2,12 @@
 // 景别 / 运镜 / 光线 / 声音 / 剪辑按原文内容适配，台词保留原文、旁白按原文衍生改写。
 
 import type { CameraMove, Shot, ShotSize, Storyboard } from '../types'
-import {
-  EDITING_EFFECTS, formatEditingEffect, formatLighting,
-  type Arc, type EditingEffect, type ThemeAnalysis,
-} from './cinematography'
+import { formatLighting } from './cinematography'
 import { alignDurations } from './durationAlign'
 import { distributeDuration } from './durationDistribute'
 import type { ParsedScene, PastedScriptResult } from './pastedScript'
 import { composePastedDialogue } from './pastedNarration'
+import { composeEditingNote, composeSoundTrack, stabilizeLighting } from './productionDesign'
 import { buildPrompt } from './prompt'
 import {
   adaptCameraMoveToVisual, adaptLightingToVisual, adaptShotSizeToVisual,
@@ -18,41 +16,6 @@ import {
 import { arcOf, buildGlobalVisual } from './storyboardEngine'
 import type { StyleProfile } from './styleProfiles'
 import type { VideoCategoryProfile } from './videoCategories'
-
-const FOLEY: Array<[RegExp, string]> = [
-  [/雨|积水|水|雪|冰|雾/, '水珠与湿面接触的细响'],
-  [/纸|书|报|信封|笔记/, '纸页翻动与边缘摩擦的轻响'],
-  [/金属|栏杆|铁|锁|钥|铜|齿轮|指针/, '金属边缘相碰的短促轻响'],
-  [/木|门|桌|箱|椅|窗框|工作台/, '木件挪动时的低沉摩擦声'],
-  [/布|伞|衣|帘|毛衣|袖口/, '布料表面展开的窸窣声'],
-  [/玻璃|窗|杯|瓶|瓷/, '玻璃器皿轻触的清脆声'],
-]
-
-function composePastedAudio(visual: string, category: VideoCategoryProfile, index: number): string {
-  const foley = FOLEY.find(([re]) => re.test(visual))?.[1] || '现场环境声与本镜动作同步'
-  const bed = index === 0 ? '现场底噪先入' : index % 2 === 0 ? '环境声随空间衔接' : '近处实声保持连续'
-  return `${bed}；${foley}；${category.audioStyle || '同期声与氛围声保持统一'}`
-}
-
-function fitEffect(
-  arc: Arc,
-  pace: ThemeAnalysis['pace'],
-  category: VideoCategoryProfile,
-  seed: number,
-  index: number,
-  recent: string[]
-): EditingEffect {
-  const pool = EDITING_EFFECTS.filter(e => e.arcs.includes(arc) && e.paces.includes(pace))
-  const candidates = pool.length ? pool : EDITING_EFFECTS.filter(e => e.arcs.includes(arc))
-  const kindMatched = category.preferEditingKind === '均衡'
-    ? candidates
-    : candidates.filter(e => e.kind === category.preferEditingKind)
-  const base = kindMatched.length ? kindMatched : candidates
-  const fresh = base.filter(e => !recent.includes(e.name))
-  const list = fresh.length ? fresh : base.length ? base : EDITING_EFFECTS
-  const pick = Math.abs(Math.sin((seed + index * 37.13) * 12.9898) * 43758.5453)
-  return list[Math.floor(pick) % list.length]
-}
 
 function deriveBrief(visual: string, hasCharacter: boolean): string {
   const clauses = visual.split(/[，,；;。]/).map(s => s.trim()).filter(s => s.length >= 4)
@@ -75,12 +38,12 @@ export function createPastedStoryboard(
   const analysis = parsed.analysis
   const hasCharacter = parsed.hasCharacter
   const gv = buildGlobalVisual(p, profile, analysis, category)
+  const globalLighting = formatLighting(analysis.lightingSpec)
   const durations = distributeDuration(p.duration, scenes.length)
   const seed = gv.seed
   const now = Date.now()
   const dialogues = composePastedDialogue(scenes, p.defaultNarration !== false, seed)
 
-  const recentEffects: string[] = []
   const recentSizes: ShotSize[] = []
   let prevMove: CameraMove | undefined
   const usedLightNotes = new Set<string>()
@@ -95,9 +58,7 @@ export function createPastedStoryboard(
     recentSizes.push(shotSize)
     const cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, seed, i, prevMove)
     prevMove = cameraMove
-    const lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
-    const effect = fitEffect(arc, analysis.pace, category, seed, i, recentEffects.slice(-3))
-    recentEffects.push(effect.name)
+    const lighting = stabilizeLighting(adaptLightingToVisual(visual, analysis, arc, usedLightNotes), globalLighting)
     const shotBase = { brief, shotSize, cameraMove, description, lighting }
     return {
       id: `shot-${now}-${i}`,
@@ -108,9 +69,9 @@ export function createPastedStoryboard(
       cameraMove,
       description,
       lighting,
-      audio: composePastedAudio(description, category, i),
+      audio: '',
       dialogue: dialogues[i] || '',
-      editingTip: formatEditingEffect(effect),
+      editingTip: '',
       prompt: buildPrompt(shotBase, gv, p.aspectRatio, {
         theme: parsed.theme,
         specificContent: '',
@@ -122,6 +83,36 @@ export function createPastedStoryboard(
       imageStatus: 'idle',
       imageError: '',
     }
+  })
+
+  // 全局对白确定后再回填声音总谱与剪辑衔接，保证 J/L-cut 与动作接动作有前后镜依据
+  shots.forEach((shot, i) => {
+    const prev = i > 0 ? shots[i - 1] : undefined
+    const next = i < shots.length - 1 ? shots[i + 1] : undefined
+    const text = shot.description
+    shot.audio = composeSoundTrack({
+      text,
+      arc: arcOf(scenes.length === 1 ? 0 : i / (scenes.length - 1)),
+      setting: analysis.setting,
+      shotSize: shot.shotSize,
+      index: i,
+      total: shots.length,
+      hasDialogue: Boolean(shot.dialogue),
+      nextHasDialogue: Boolean(next?.dialogue),
+      category,
+    })
+    shot.editingTip = composeEditingNote({
+      arc: arcOf(scenes.length === 1 ? 0 : i / (scenes.length - 1)),
+      index: i,
+      total: shots.length,
+      size: shot.shotSize,
+      move: shot.cameraMove,
+      prevSize: prev?.shotSize,
+      prevMove: prev?.cameraMove,
+      prevText: prev?.description,
+      text,
+      nextHasDialogue: Boolean(next?.dialogue),
+    })
   })
 
   return {
@@ -151,7 +142,7 @@ export function createPastedStoryboard(
     globalVisual: {
       ...gv,
       scene: `依据粘贴剧本：${scenes.map(s => s.visual).join('；').slice(0, 240)}`,
-      lighting: formatLighting(analysis.lightingSpec),
+      lighting: globalLighting,
     },
     shots: alignDurations(shots, p.duration),
     createdAt: new Date().toISOString(),

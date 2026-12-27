@@ -416,7 +416,7 @@ export function keywordUsage(
     if (/文化|历史|人文|首都|政治中心|文化中心|古都|开国大典|发展|变化|境遇|传承|地理|中国|北京|博物馆|博物院|故宫|天安门|机场|王府井|公园|天坛|地坛|圆明园/.test(term)) {
       return [
         `墙上一张旧地图里标着「${display}」，${focus}的影子慢慢移过纸面`,
-        `窗框外${display}的轮廓浮在远处，${focus}被安在近处，前后叠成两层`,
+        `窗框外${display}的轮廓浮在远处，${focus}落在近处，前后叠成两层`,
         `一张旧照片压在${focus}下面，照片边上的手写字样记着「${display}」`,
       ][salt]
     }
@@ -463,7 +463,7 @@ export function keywordUsage(
     if (/^(草原|泉水|喷泉|幼儿|牧场|工厂|人群|家庭|儿童|河流|海洋|森林|草地|阳光|春天)$/.test(term)) {
       return `${term}在${focus}后方缓缓展开，${supporting}停在近处，前后叠成鲜明的两层`
     }
-    return `${term}的屋脊与墙线在远处展开，${focus}被安在近处，与那片空间隔着一层安静的距离`
+    return `${term}的屋脊与墙线在远处展开，${focus}落在近处，前后构成可辨的空间层次`
   }
   return [
     `${term}前后，${focus}与${analysis.coreObject}的相对位置多了一层对照`,

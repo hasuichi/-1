@@ -389,7 +389,7 @@ function speakPriority(input: DialogueInput): number {
   let score = 0
   if (input.arc === 'climax') score += 3
   else if (input.arc === 'ending') score += 1.6
-  else if (input.arc === 'opening') score += 1.2
+  else if (input.arc === 'opening') score += 0.3
   else score += 0.5
   const stage = input.beat?.stage
   if (stage === 'confront') score += 2
@@ -408,8 +408,10 @@ export function selectSpeakingShots(inputs: DialogueInput[], enabled: boolean): 
   const categoryKey = first.params.videoCategory || '电影'
   const budget = dialogueBudget(categoryKey, inputs.length, first.hasCharacter)
   const maxConsecutive = categoryKey === '音乐MV' || categoryKey === '预告片' ? 1 : 2
+  // 首镜留给定场建立：先让观众看清空间与动作，不在起幅硬塞开口
   const ranked = inputs
     .map((input, i) => ({ i, score: speakPriority(input) }))
+    .filter(x => !(x.i === 0 && inputs.length >= 3))
     .sort((a, b) => b.score - a.score)
   for (const { i } of ranked) {
     if (chosen.size >= budget) break

@@ -14,15 +14,13 @@ import { resolveVideoCategory, type VideoCategoryProfile } from './videoCategori
 import {
   analyzeThemeDetailed,
   buildConcreteVisualDetailed,
-  EDITING_EFFECTS,
-  formatEditingEffect,
   formatLighting,
   isValidConcreteVisual,
   type Arc,
-  type EditingEffect,
   type ThemeAnalysis,
 } from './cinematography'
 import { composeStoryboardDialogue, type DialogueInput } from './dialogueCraft'
+import { composeEditingNote, composeSoundTrack, stabilizeLighting } from './productionDesign'
 import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, isNearDuplicate, splitKeywords } from './suggestions'
 import { isConcreteNoun } from './wordClass'
 import { sanitizeVisualDescription, visualSimilarity } from './visualSanity'
@@ -42,14 +40,6 @@ export function arcOf(progress: number): Arc {
   if (progress < 0.55) return 'development'
   if (progress < 0.85) return 'climax'
   return 'ending'
-}
-
-function deterministic(seed: number, offset: number): number {
-  return Math.abs(Math.sin((seed + offset * 37.13) * 12.9898) * 43758.5453)
-}
-
-function pick<T>(arr: T[], seed: number, offset: number): T {
-  return arr[Math.floor(deterministic(seed, offset)) % arr.length]
 }
 
 // 随机镜头范围自动校正：确保每镜 ≥2 秒且落在合法区间内，无需用户干预
@@ -89,68 +79,6 @@ export function resolveShotCount(params: GenerateParams): number {
     count = Math.max(3, Math.min(60, count))
   }
   return Math.min(count, maxAllowed)
-}
-
-function fitEditingEffect(
-  arc: Arc,
-  analysis: ThemeAnalysis,
-  category: VideoCategoryProfile,
-  seed: number,
-  offset: number,
-  recentNames: string[] = []
-): EditingEffect {
-  const pool = EDITING_EFFECTS.filter(
-    e => e.arcs.includes(arc) && e.paces.includes(analysis.pace)
-  )
-  const candidates = pool.length ? pool : EDITING_EFFECTS.filter(e => e.arcs.includes(arc))
-  const kindPool =
-    category.preferEditingKind === '均衡'
-      ? candidates
-      : candidates.filter(e => e.kind === category.preferEditingKind)
-  const focusedPool = kindPool.length ? kindPool : candidates
-  // 优先穿插转场与特效，避免连续重复
-  const preferTransition = offset % 2 === 0
-  const focused = focusedPool.filter(e => (preferTransition ? e.kind === '转场' : e.kind === '特效'))
-  const primary = focused.length ? focused : focusedPool
-  // 以确定性起点轮换，并排除最近 3 镜已用效果，避免剪辑建议反复
-  const start = Math.floor(deterministic(seed, offset * 5 + 2) * primary.length)
-  const rotated = primary.map((_, k) => primary[(start + k) % primary.length])
-  const fresh = rotated.filter(e => !recentNames.includes(e.name))
-  if (fresh.length) return fresh[0]
-  const wider = candidates.filter(e => !recentNames.includes(e.name))
-  if (wider.length) return pick(wider, seed, offset * 5 + 2)
-  const arcFallback = EDITING_EFFECTS.filter(e => e.arcs.includes(arc) && !recentNames.includes(e.name))
-  if (arcFallback.length) return pick(arcFallback, seed, offset * 5 + 2)
-  const globalFallback = EDITING_EFFECTS.filter(e => !recentNames.includes(e.name))
-  return globalFallback.length ? pick(globalFallback, seed, offset * 5 + 2) : rotated[0]
-}
-
-const FOLEY_RULES: Array<[RegExp, string]> = [
-  [/雨|积水|水|雪|冰|雾/, '水珠与湿面接触的细响'],
-  [/纸|书|报|信封|笔记/, '纸页翻动与边缘摩擦的轻响'],
-  [/金属|栏杆|铁|锁|钥|铜/, '金属边缘相碰的短促轻响'],
-  [/木|门|桌|箱|椅|窗框/, '木件挪动时的低沉摩擦声'],
-  [/布|伞|衣|帘|塑料|雨披/, '布料与塑料表面展开的窸窣声'],
-  [/玻璃|窗|杯|瓶|瓷/, '玻璃器皿轻触的清脆声'],
-]
-
-function composeAudio(
-  effect: EditingEffect,
-  analysis: ThemeAnalysis,
-  arc: Arc,
-  category: VideoCategoryProfile,
-  focus: string,
-  index: number
-): string {
-  // 用具体可听的材质拟音与空间变化表现推进，不直接告知观众「应当产生什么感受」
-  const prefix =
-    arc === 'opening' ? '环境底噪先于画面进入，物件静置无明显响动'
-      : arc === 'development' ? '物件挪动与接触地面的摩擦声沿空间依次出现'
-        : arc === 'climax' ? '物件接触处的轻响与近处环境声叠合在一起'
-          : '环境声逐步收细，只留物件归位后残余的轻响'
-  const foley = FOLEY_RULES.find(([re]) => re.test(focus))?.[1] || '物件与地面接触的轻响'
-  const tail = index % 2 === 0 ? '声源位置与本镜焦点保持一致' : '声音随物件位移自然过渡'
-  return `${prefix}；${foley}；${tail}；${category.audioStyle}；${analysis.audio}；配合「${effect.name}」做声音衔接`
 }
 
 export function buildGlobalVisual(
@@ -222,7 +150,6 @@ export function createDraftStoryboard(
   const durations = distributeDuration(duration, count)
   const seed = gv.seed
   const now = Date.now()
-  const recentEffects: string[] = []
 
   // 关键词不限名词：具象物件必须出现在脚本中；动作/情绪类关键词由剧本主线承接，不塞进物件槽位
   const selected = Array.from(new Set(selectedSuggestions.map(s => s.trim()).filter(Boolean)))
@@ -279,8 +206,6 @@ export function createDraftStoryboard(
     const shotSize = adaptShotSizeToVisual(visualHint, arc, profile, category, recentSizes.slice(-2))
     recentSizes.push(shotSize)
 
-    const editing = fitEditingEffect(arc, analysis, category, seed, i, recentEffects.slice(-3))
-    recentEffects.push(editing.name)
     // 画面描述由剧本该镜事件拆解而来，只呈现镜框内具象可见内容，运镜 / 光线 / 景别各自独立成字段
     let description = composeShotVisual({
       shotSize, beat, usedSignatures, analysis,
@@ -296,7 +221,7 @@ export function createDraftStoryboard(
     // 运镜与光线主动迎合最终画面并适配景别
     const cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, seed, i, prevMove)
     prevMove = cameraMove
-    const lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
+    const lighting = stabilizeLighting(adaptLightingToVisual(visual, analysis, arc, usedLightNotes), gv.lighting)
     dialogueInputs.push({
       arc,
       index: i,
@@ -322,9 +247,9 @@ export function createDraftStoryboard(
       cameraMove,
       description,
       lighting,
-      audio: composeAudio(editing, analysis, arc, category, beat.focus || analysis.coreObject, i),
+      audio: '',
       dialogue: '',
-      editingTip: formatEditingEffect(editing),
+      editingTip: '',
       prompt: buildPrompt(shotBase, gv, aspectRatio, {
         theme,
         specificContent,
@@ -339,7 +264,36 @@ export function createDraftStoryboard(
   })
 
   const dialogues = composeStoryboardDialogue(dialogueInputs, defaultNarration)
-  shots.forEach((shot, i) => { shot.dialogue = dialogues[i] || '' })
+  shots.forEach((shot, i) => {
+    shot.dialogue = dialogues[i] || ''
+    const beat = plan.beats[i]
+    const prev = i > 0 ? shots[i - 1] : undefined
+    const next = i < shots.length - 1 ? shots[i + 1] : undefined
+    const text = `${beat?.action || ''}；${shot.description}`
+    shot.audio = composeSoundTrack({
+      text,
+      arc: arcs[i],
+      setting: analysis.setting,
+      shotSize: shot.shotSize,
+      index: i,
+      total: shots.length,
+      hasDialogue: Boolean(shot.dialogue),
+      nextHasDialogue: Boolean(next?.dialogue),
+      category,
+    })
+    shot.editingTip = composeEditingNote({
+      arc: arcs[i],
+      index: i,
+      total: shots.length,
+      size: shot.shotSize,
+      move: shot.cameraMove,
+      prevSize: prev?.shotSize,
+      prevMove: prev?.cameraMove,
+      prevText: prev ? `${plan.beats[i - 1]?.action || ''}；${prev.description}` : undefined,
+      text,
+      nextHasDialogue: Boolean(next?.dialogue),
+    })
+  })
 
   return {
     meta: {
@@ -429,23 +383,26 @@ export function refineStoryboard(
         description = sanitizeVisualDescription(description, { ...sanityOpts, shotSize })
       }
       cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, sb.globalVisual.seed, i + pass, prevMove)
-      lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
+      lighting = stabilizeLighting(adaptLightingToVisual(visual, analysis, arc, usedLightNotes), sb.globalVisual.lighting)
     }
     recentSizes.push(shotSize)
     prevMove = cameraMove
 
     if (pass >= 3) {
-      if (!editingTip.includes('转场') && !editingTip.includes('特效')) {
-        const effect = fitEditingEffect(
-          arc,
-          analysis,
-          category,
-          sb.globalVisual.seed,
-          i + pass,
-          sb.shots.slice(Math.max(0, i - 3), i).map(s => s.editingTip.split('（')[0])
-        )
-        editingTip = formatEditingEffect(effect)
-      }
+      const prev = i > 0 ? sb.shots[i - 1] : undefined
+      const next = i < sb.shots.length - 1 ? sb.shots[i + 1] : undefined
+      editingTip = composeEditingNote({
+        arc,
+        index: i,
+        total: sb.shots.length,
+        size: shotSize,
+        move: cameraMove,
+        prevSize: prev?.shotSize,
+        prevMove: prev?.cameraMove,
+        prevText: prev?.description,
+        text: description,
+        nextHasDialogue: Boolean(next?.dialogue),
+      })
     }
     if (pass >= 4 && dialogue) {
       if (!/[。！？」]$/.test(dialogue)) dialogue = `${dialogue}。`
@@ -490,7 +447,7 @@ export function refineStoryboard(
       const visual = `${brief}；${description}`
       shotSize = adaptShotSizeToVisual(visual, arc, profile, category)
       cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, sb.globalVisual.seed, i + pass)
-      lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
+      lighting = stabilizeLighting(adaptLightingToVisual(visual, analysis, arc, usedLightNotes), sb.globalVisual.lighting)
     }
 
     return {
@@ -608,7 +565,7 @@ function deduplicateDescriptions(sb: Storyboard, analysis: ThemeAnalysis, script
     brief = beat ? buildShotBrief(beat, sb.meta.hasCharacter) : deriveBriefFromVisual(description, sb.meta.hasCharacter)
     const visual = `${brief}；${description}`
     const cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, sb.globalVisual.seed, i + 6)
-    const lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
+    const lighting = stabilizeLighting(adaptLightingToVisual(visual, analysis, arc, usedLightNotes), sb.globalVisual.lighting)
     return {
       ...s,
       brief,

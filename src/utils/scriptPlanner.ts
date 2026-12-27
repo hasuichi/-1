@@ -983,72 +983,8 @@ function refineVisualText(text: string, setting: string): string {
     .trim()
 }
 
-// 以物载情的收束句：按叙事弧线轮换，用可见细节替代表情与情绪判断
-const LITERARY_ECHO: Record<Arc, string[]> = {
-  opening: [
-    '四周还留着未散尽的安静，像事情才刚起头',
-    '一线细光停在边缘，把整处空间轻轻托住',
-  ],
-  development: [
-    '这一下改动很轻，旁边的物件却都跟着换了分量',
-    '细痕慢慢延开，先前安稳的次序悄悄松了一寸',
-  ],
-  climax: [
-    '光在这一处停了片刻，连最浅的痕都显得郑重',
-    '两件东西几乎相触，中间那点空隙比先前更沉',
-  ],
-  ending: [
-    '一切慢慢落回原处，只剩那道浅痕替这一刻作证',
-    '四周重新安静下来，物件各自守着被改动过的形状',
-  ],
-}
-
-// 材质级艺术细节：每类材质提供多套有画面感的可见细节，按镜序轮换，避免机械重复
-const ARTISTIC_DETAILS: Array<[RegExp, string[]]> = [
-  [/纸|书|报|信封/, [
-    '纸页边缘轻轻翘起，斜光在纸面铺开一层温软的浅色',
-    '翻起的纸角带出一道细影，落在相邻的一页上',
-    '纸纤维在侧光里显出细密起伏，边角微微卷着',
-    '旧纸泛着淡淡的米黄，字迹在光里若隐若现，像被时间轻轻按平',
-    '一页纸悬在半空，细小的尘粒在光柱里缓缓浮起又落下',
-  ]],
-  [/金属|栏杆|铁|锁|钥|铜/, [
-    '金属边沿掠过一线冷光，细小的磨痕隐约可见',
-    '交错的金属面映出一点微亮，把近旁的轮廓收了进去',
-    '旧金属的表面泛着哑光，边角的弧线被光轻轻勾出',
-  ]],
-  [/木|门|桌|箱|椅/, [
-    '木纹顺着边角蜿蜒，旧漆在光下透出温润的哑光',
-    '桌面上一道浅浅旧痕，被侧光悄悄勾出轮廓',
-    '木件的棱角磨得圆润，细微的纹理在光影里慢慢显出来',
-    '经年摩挲的木面泛着柔和的光，把四周的安静也一并收住',
-    '木纹里藏着深浅不一的年轮，像把漫长日子都压进了这一方平面',
-  ]],
-  [/布|伞|衣|帘|塑料|雨披/, [
-    '布面垂下柔软的褶皱，边缘在微风里轻轻晃了一下',
-    '织物的细密折痕顺着轮廓铺开，明暗跟着缓缓起伏',
-    '一层薄薄的布影落在旁边，把物件的边线衬得更柔和',
-  ]],
-  [/玻璃|窗|杯|瓶|瓷/, [
-    '玻璃边缘凝着一点亮光，把旁边的轮廓轻轻映出来',
-    '光滑的瓷面留下一道浅浅反光，像替这一刻停了半秒',
-    '透亮的器壁里晃着淡淡的光，细小的水痕贴在边沿',
-    '薄薄一层玻璃把远处的轮廓揉得柔软，光在其上停了片刻',
-  ]],
-  [/积水|水|雪|冰/, [
-    '水面映出相邻物件的模糊倒影，细纹轻轻散开',
-    '浅浅的水光贴着地面铺开，把附近的轮廓轻轻收了进去',
-    '薄薄一层湿意泛着微亮，映出一点安静的影子',
-    '水光贴着边缘轻轻起伏，把邻近的轮廓折成一段柔软的倒影',
-  ]],
-]
-const ARTISTIC_DETAIL = (focus: string, seed: number): string => {
-  const group = ARTISTIC_DETAILS.find(([re]) => re.test(focus))?.[1]
-  if (!group?.length) return ''
-  return group[Math.abs(seed) % group.length]
-}
-
 // 拆解剧本为单镜画面描述：以剧本动作/效果为准，取景骨架须与景别和动作相容，并按单镜时长裁剪
+// 不追加文学抒情尾句：分镜画面只写镜框内可拍、可复现的执行信息
 export function composeShotVisual(plan: ShotVisualPlan): { description: string; signature: string } {
   const { shotSize, beat, usedSignatures, analysis } = plan
   const hasCharacter = Boolean(beat.subject)
@@ -1073,9 +1009,6 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     { text: frame ? fillVisual(frame, safeBeat) : neutralFrame(shotSize, safeBeat), priority: 2 },
     ...(needsTheme && beat.themeBeat && !/[：:]|→|从.+到/.test(beat.themeBeat)
       ? [{ text: beat.themeBeat, priority: 3 }] : []),
-    ...((beat.duration || 4) >= 3
-      ? [{ text: ARTISTIC_DETAIL(focus, beat.index + (beat.variant || 0)), priority: 4 }]
-      : []),
   ]
   const selected = prioritized.filter(p => p.text).sort((a, b) => a.priority - b.priority)
   const chosen: typeof selected = []
@@ -1091,11 +1024,6 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
   const lead = [parts[0], parts[1]].filter(Boolean).join('，')
   const rest = parts.slice(2).join('；')
   let description = refineVisualText([lead, rest].filter(Boolean).join('；'), beat.scene)
-  if ((beat.duration || 4) >= 4 && description.length < budget + 24) {
-    const echoes = LITERARY_ECHO[beat.arc]
-    const echo = echoes[(beat.index + (beat.variant || 0)) % echoes.length]
-    if (echo && !description.includes(echo.slice(0, 6))) description = `${description}；${echo}`
-  }
   if (hasCharacter && beat.index === 0) {
     const subject = beat.subject
     if (!description.includes(subject)) description = `${subject}；${description}`

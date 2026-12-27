@@ -5,7 +5,10 @@ import type { ShotSize, Storyboard } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import type { GenerateParams } from '../types'
 import { keywordUsage } from './narrativeSpine'
+import { composeEditingNote, composeSoundTrack, stabilizeLighting } from './productionDesign'
+import { arcOf } from './storyboardEngine'
 import { classifyKeywordAngle } from './suggestions'
+import { resolveVideoCategory } from './videoCategories'
 import {
   BAD_SPEECH,
   dialogueBudget,
@@ -76,10 +79,16 @@ export const CORE_CONCEPTS: CoreConcept[] = [
   { id: 'zoom-vs-dolly', name: '变焦与位移', rule: '变焦只改取景，物理位移改透视，提示词须写清透视变化', layer: '视听' },
   { id: 'sound-three', name: '声音三层', rule: '对白、音乐、效果；声音缝合蒙太奇切碎的时间', layer: '视听' },
   { id: 'sound-bridge', name: '声音先入', rule: '画外声提前引出下一镜，用 J/L-cut 完成转场', layer: '视听' },
+  { id: 'room-tone', name: '房间底噪与拟音对型', rule: '逐镜标环境与材质实声，拟音随戏、年代、景别调整，不把声音全留后期', layer: '视听' },
+  { id: 'sound-perspective', name: '声音景深匹配', rule: '对白与实声的距离感随景别变化，特写收细局部拟音以示强调', layer: '视听' },
   { id: 'rule-180', name: '180 度轴线', rule: '摄影机留在动作轴线同侧，左右位置与视线稳定；有意越轴需可见调度', layer: '剪辑' },
+  { id: 'neutral-reset', name: '中性镜头重建轴线', rule: '越轴须靠骑轴/全景空镜、机位运动或转身动势过渡，不能靠水平翻转掩盖', layer: '剪辑' },
   { id: 'rule-30', name: '30 度规则', rule: '相邻同主体机位夹角不小于 30 度，避免跳切', layer: '剪辑' },
   { id: 'eyeline', name: '视线匹配', rule: '看的人→所看之物→反应，建立空间因果', layer: '剪辑' },
-  { id: 'match-action', name: '动作接动作', rule: '用动作的连贯接点掩盖剪切，保持运动方向', layer: '剪辑' },
+  { id: 'match-action', name: '动作接动作', rule: '用动作的连贯接点掩盖剪切，保持运动方向、速度与道具状态', layer: '剪辑' },
+  { id: 'action-handle', name: '动作余量与切点', rule: '每镜留起止余量，剪点落在动作中或接触瞬间，不切在膝腰腕踝等关节处', layer: '剪辑' },
+  { id: 'exit-direction', name: '出画入画方向', rule: '左出画则下镜右入画或同向延续，无动机不反转运动方向', layer: '剪辑' },
+  { id: 'executable-brief', name: '执行信息优先', rule: '画面描述写可拍的名词与动词，删去抽象形容、心理标签与文学抒情尾句', layer: '分镜' },
   { id: 'four-coverage', name: '四镜头覆盖', rule: '全景交代、中景进入、近景主体、特写抓细节', layer: '剪辑' },
   { id: 'murch-six', name: '默奇剪辑六法则', rule: '权重依次为：情感 > 故事 > 节奏 > 眼神 > 2D 轴线 > 3D 空间', layer: '剪辑' },
   { id: 'montage', name: '蒙太奇关系', rule: '镜头相接产生新意义，节奏由情绪和信息接收量决定', layer: '剪辑' },
@@ -160,6 +169,7 @@ function cleanWritingArtifacts(
         .replace(/放回它旁|送到它跟前|它处于|它停在/g, m => m.replace('它', core))
     }
     return out
+      .replace(/(前|上|中|下|旁|里|内|外)(里)/g, '$1')
       .replace(/[，,]{2,}|；；+/g, '，')
       .replace(/^[，,、；;\s]+|[，,、；;\s]+$/g, '')
       .trim()
@@ -211,6 +221,10 @@ function auditDialogueTrack(
       streak = 0
     }
     if (!body) { reject('留白与停顿', `第 ${i + 1} 镜对白为空壳`); return }
+    if (i === 0 && shots.length >= 3) {
+      reject('定场建立/以画面为先', '第 1 镜应先建立空间与动作，不在起幅硬塞人物开口')
+      return
+    }
     if (spoken >= budget) { reject('留白与停顿', `第 ${i + 1} 镜超出全片开口密度上限，改为静默`); return }
     if (streak >= 2) { reject('留白与停顿', `第 ${i + 1} 镜连续开口过多，留出停顿`); return }
     if (!hasCharacter && prefix === '台词') { reject('画外音契约', `第 ${i + 1} 镜无人物却写了台词`); return }
@@ -259,6 +273,80 @@ function auditDialogueTrack(
   return issues
 }
 
+// 旧版文学抒情尾句与机械音效/剪辑模板特征：不得进入制作分镜
+const LITERARY_TAIL =
+  /像事情才刚起头|把整处空间轻轻托住|却都跟着换了分量|先前安稳的次序悄悄松了一寸|连最浅的痕都显得郑重|中间那点空隙比先前更沉|替这一刻作证|守着被改动过的形状|把漫长日子都压进了这一方平面|把四周的安静也一并收住|像替这一刻停了半秒|被安在近处|隔着一层安静的距离|尚未出现|尚未满足需要|与需求之间的距离|空缺清楚可见|需求被明确摆到台面上/
+const GENERIC_AUDIO = /现场环境声与本镜动作同步|近处实声保持连续|环境声随空间衔接|现场底噪先入/
+
+// 制作设计自检：光源跨镜稳定、声音三层与拟音对型、J/L-cut、动作接动作、画面只保留可拍信息
+function auditProductionDesign(
+  shots: Storyboard['shots'],
+  sb: Storyboard,
+  preserveSource: boolean
+): KnowledgeIssue[] {
+  const issues: KnowledgeIssue[] = []
+  const category = resolveVideoCategory(sb.meta.videoCategory)
+  const mainLight = sb.globalVisual.lighting || '与场景一致的主光方向'
+  const mainKey = mainLight.split('；')[0]?.trim().slice(0, 10) || ''
+
+  shots.forEach((shot, i) => {
+    const arc = arcOf(shots.length === 1 ? 0 : i / (shots.length - 1))
+    const prev = i > 0 ? shots[i - 1] : undefined
+    const next = i < shots.length - 1 ? shots[i + 1] : undefined
+    const text = `${shot.brief}${shot.description}`
+
+    // 1. 光源出处与方向跨镜冻结：主光一旦确定，只允许可见光源带来的局部变化
+    const lightKey = shot.lighting.split('；')[0]?.trim().slice(0, 10) || ''
+    if (lightKey && lightKey !== mainKey) {
+      shot.lighting = stabilizeLighting(shot.lighting, mainLight)
+      issues.push({ shot: i + 1, rule: '光源有出处/跨镜稳定', detail: `第 ${i + 1} 镜主光方向与全片不一致，已统一`, fixed: true })
+    }
+
+    // 2. 文学抒情尾句剥离：分镜描述只写镜框内可拍的动作与物件（粘贴原文不改写）
+    if (!preserveSource && LITERARY_TAIL.test(shot.description)) {
+      const kept = splitClauses(shot.description).filter(c => !LITERARY_TAIL.test(c)).join('；')
+      if (kept.length >= 8) {
+        shot.description = kept
+        issues.push({ shot: i + 1, rule: '执行信息优先', detail: `第 ${i + 1} 镜含文学抒情尾句，已删去`, fixed: true })
+      }
+    }
+
+    // 3. 声音总谱：房间底噪 + 材质拟音 + J/L-cut 或声画同步，逐镜可执行
+    if (!shot.audio.split('；').filter(Boolean).slice(0, 3).every(Boolean) || GENERIC_AUDIO.test(shot.audio)) {
+      shot.audio = composeSoundTrack({
+        text,
+        arc,
+        setting: sb.meta.theme || '',
+        shotSize: shot.shotSize,
+        index: i,
+        total: shots.length,
+        hasDialogue: Boolean(shot.dialogue),
+        nextHasDialogue: Boolean(next?.dialogue),
+        category,
+      })
+      issues.push({ shot: i + 1, rule: '房间底噪与拟音对型/声音先入', detail: `第 ${i + 1} 镜声音栏缺少底噪、拟音或声画衔接，已补全`, fixed: true })
+    }
+
+    // 4. 剪辑衔接：定场、30° 换角、动作接动作、视线匹配与对白 J/L-cut
+    if (shot.editingTip.length < 12 || /无动机叠化|随机转场/.test(shot.editingTip)) {
+      shot.editingTip = composeEditingNote({
+        arc,
+        index: i,
+        total: shots.length,
+        size: shot.shotSize,
+        move: shot.cameraMove,
+        prevSize: prev?.shotSize,
+        prevMove: prev?.cameraMove,
+        prevText: prev ? `${prev.brief}${prev.description}` : undefined,
+        text,
+        nextHasDialogue: Boolean(next?.dialogue),
+      })
+      issues.push({ shot: i + 1, rule: '动作接动作/30 度规则', detail: `第 ${i + 1} 镜剪辑衔接信息不足，已按连戏规则补全`, fixed: true })
+    }
+  })
+  return issues
+}
+
 // 用知识库自检并修正分镜：一镜一任务、以画面为先、节奏与光线一致、提示词三层结构化
 export function applyKnowledgeUpgrade(
   sb: Storyboard,
@@ -269,6 +357,7 @@ export function applyKnowledgeUpgrade(
   const issues: KnowledgeIssue[] = []
   const shots = sb.shots.map(s => ({ ...s }))
   if (!shots.length) return { storyboard: sb, issues }
+  issues.push(...auditProductionDesign(shots, sb, preserveSource))
 
   const core = analysis.coreObject || params.theme.slice(0, 6)
   const mainTone = sb.globalVisual.colorTone || '统一克制的电影感色调'

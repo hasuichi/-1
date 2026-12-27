@@ -329,7 +329,7 @@ export function buildNarrativeBlueprint(
           actionText = repeat
             ? `${actor}换用更短的路线折返，${support}的反馈让奔逃方向再次改变`
             : `${actor}沿${setting}加速摆脱，${support}挡在去路上，只能贴身绕开`
-          evidence = `被逼改道时留下的痕迹说明正面硬闯行不通`
+          evidence = `改道时擦过地面的痕迹留在转角处`
           valueShift = '从直线摆脱 → 承认必须借环境周旋'
           endState = `第一次脱身未成，距离仍在收紧`
           break
@@ -337,7 +337,7 @@ export function buildNarrativeBlueprint(
           goal = `看见此前忽略的通道，重新判断可行的脱身方向`
           obstacle = `新线索出现得太晚，选择余地已经不多`
           actionText = `贴近${support}时露出一条先前忽略的岔路，决定了下一步的去向`
-          evidence = `这条岔路与开篇交代的通道连成同一张路线`
+          evidence = `这条岔路直通开篇出现过的那段通道`
           valueShift = '从盲目奔逃 → 有了明确的转向依据'
           endState = `${actor}获得改变策略所需的关键信息`
           break
@@ -345,7 +345,7 @@ export function buildNarrativeBlueprint(
           goal = `在距离继续收窄时保住去路，避免被逼进死胡同`
           obstacle = `时间与空间同时压缩，${support}已无法再提供掩护`
           actionText = `身后距离继续收窄，${actor}与${support}之间只剩一线空隙，退路被封住`
-          evidence = `前一轮改道留下的痕迹此刻限制了可用路线`
+          evidence = `前一轮折返留下的痕迹横在巷口，挡住退路`
           valueShift = '从尚有回旋 → 必须做出取舍'
           endState = `局面被推到必须决断的关口`
           break
@@ -353,7 +353,7 @@ export function buildNarrativeBlueprint(
           goal = `在两条都不轻松的路线之间作出选择，用行动承担后果`
           obstacle = `保全去路与守住${support}难以两全`
           actionText = `${actor}在岔口做出取舍，借${support}完成决定性的一步`
-          evidence = `此前铺垫的通道或物件在此刻发挥作用，不靠解释收场`
+          evidence = `${support}与先前看见的岔路在此刻接上，决定下一步去向`
           valueShift = '从犹豫两难 → 以选择定下结果'
           endState = `选择造成不可撤回的位移，代价落地`
           break
@@ -361,7 +361,7 @@ export function buildNarrativeBlueprint(
           goal = `让追逐的结果落在${actor}可见的状态上`
           obstacle = `结尾不能凭空和解，必须带着前一步的代价`
           actionText = `${setting}恢复平静，${actor}在${support}一侧停住，奔跑的后果留在可见的状态里`
-          evidence = `开篇的去路与此刻的停驻前后可对照`
+          evidence = `开篇的去路与此刻停住的位置隔着整段街道相对`
           valueShift = '从紧逼奔逃 → 带着代价的新平衡'
           endState = `追逐在此闭合，余味落在画面里`
           break
@@ -369,12 +369,16 @@ export function buildNarrativeBlueprint(
     } else if (engine === '广告') {
       switch (func) {
         case 'establish':
-          goal = `先让观众认出「${specific || params.theme}」里那个尚未被解决的具体不便`
-          obstacle = `旧办法只是将就，${core}尚未进入画面`
-          actionText = `场景里${core}尚未出现，${support}停在尚未满足需要的位置，空缺清楚可见`
-          evidence = `${support}与需求之间的距离清楚可见`
-          valueShift = '从不自觉的将就 → 意识到需要改变'
-          endState = `需求被明确摆到台面上，${core}即将登场`
+          goal = `在${setting}中看见${actor}使用${support}时的具体不便`
+          obstacle = `${support}的现有状态留下一个可感的小麻烦`
+          actionText = hasCharacter
+            ? `人物在${setting}按习惯摆弄${support}，手停在半途，动作没有顺势完成`
+            : `${support}在${setting}静置，接触处留着一处未整理妥帖的痕迹`
+          evidence = `${support}与相邻物件的接触处显出那一处不合手`
+          valueShift = '从习以为常的将就 → 察觉这一处不便'
+          endState = hasCharacter
+            ? `${support}仍留在原来的位置`
+            : `${support}仍留在原来的位置，未整理的一角对着空处`
           break
         case 'inciting':
           goal = `让${core}以真实形态进入，成为可比较的选项`
@@ -382,7 +386,7 @@ export function buildNarrativeBlueprint(
           actionText = `${core}被带到${support}近旁，第一次与目标发生接触`
           evidence = `${core}的材质、结构与${support}形成可辨对照`
           valueShift = '从抽象期待 → 出现可验证的对象'
-          endState = `${core}与${setting}建立清晰的空间关系`
+          endState = `${core}与${support}在${setting}并排停住，差别一眼可见`
           break
         case 'attempt':
           goal = `用一次具体使用动作展示${core}的核心功能`
@@ -390,39 +394,39 @@ export function buildNarrativeBlueprint(
           actionText = repeat
             ? `${actor}换一个角度使用${core}，${support}的反应与第一次相互印证`
             : `${actor}按真实方式使用${core}，${support}随之出现可见回应`
-          evidence = `接触之后${support}的状态改变，而非口播承诺`
+          evidence = `接触之后${support}的状态与先前形成可见对照`
           valueShift = '从摆看 → 可观察的效果'
-          endState = `第一次效果成立，但还需要更可靠的证据`
+          endState = `接触处的变化与先将就时形成对照`
           break
         case 'reveal':
           goal = `揭示此前未被注意的关键细节，改变观众对${core}的判断`
           obstacle = `表面相似的产品容易混淆真正差别`
           actionText = `贴近${core}与${support}的接触处细看，露出决定体验的细部与做工`
-          evidence = `细部证据把「看起来差不多」改写为「确实不同」`
+          evidence = `细部与先前忽略的做工并排留在画面里`
           valueShift = '从外观比较 → 内在依据'
-          endState = `观众获得了一条无法靠口号替代的实证`
+          endState = `收边与接缝的差别就此落在画面里`
           break
         case 'escalate':
           goal = `把效果放进更接近真实使用的处境里加压验证`
           obstacle = `时间、负荷或使用环境可能暴露短板`
           actionText = `${core}在连续使用中保持状态，${support}的反馈没有回落`
-          evidence = `前后两次使用结果一致，变化可以复现`
+          evidence = `前后两次使用留下的状态彼此一致`
           valueShift = '从单次巧合 → 稳定可信'
-          endState = `可信度建立，选择的方向已经清楚`
+          endState = `${core}与${support}的接触处仍保持开始时的形状`
           break
         case 'crisis':
           goal = `在「继续将就」与「选择${core}」之间给出决定性依据`
           obstacle = `必须让代价与收益同时可见，不能只夸优点`
           actionText = `${actor}在真实使用中完成最终比较，${core}与${support}共同给出明确结果`
-          evidence = `此前铺垫的细节在此刻发挥实际作用，替代口头解释`
+          evidence = `此前铺垫的细节在此刻与最终状态接上`
           valueShift = '从犹豫比较 → 做出判断'
-          endState = `选择已经成立，代价与回报都被看见`
+          endState = `${actor}停下动作，${core}留在${support}旁`
           break
         default:
           goal = `让${core}带来的变化落在主题所指的生活结果上`
           obstacle = `结尾不能停在空泛口号，必须留下可见物证`
           actionText = `${setting}，${core}与${support}归于新的平衡，${action}的结果留在画面中`
-          evidence = `开篇的空缺已被填平，状态前后可对照`
+          evidence = `${core}与${support}此刻的状态与开篇形成可见对照`
           valueShift = `从待解决 → 回到「${params.theme}」所承诺的确定感`
           endState = `以可见状态回应「${params.theme}」，全片闭合`
           break
