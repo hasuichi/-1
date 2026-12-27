@@ -17,7 +17,7 @@ import {
 } from './utils/storyboardEngine'
 import { buildScriptPlan } from './utils/scriptPlanner'
 import { normalizeThemeAnalysis } from './utils/narrativeLogic'
-import { applyKnowledgeUpgrade } from './utils/filmKnowledge'
+import { runScriptDoctor } from './utils/scriptDoctor'
 import { parsePastedScript } from './utils/pastedScript'
 import { createPastedStoryboard } from './utils/pastedStoryboard'
 import { composePastedDialogue } from './utils/pastedNarration'
@@ -166,11 +166,11 @@ async function generateFromPastedScript(
     sb = syncDialogue(sb)
   }
 
-  report('知识库自检与专业规则修复', 96)
+  report('知识库自检与剧本医生复诊', 96)
   try {
-    const upgraded = applyKnowledgeUpgrade(sb, p, parsed.analysis, true)
-    sb = upgraded.storyboard
-    if (upgraded.issues.length) report(`知识库自检修复 ${upgraded.issues.length} 处专业问题`, 97)
+    const doctor = runScriptDoctor(sb, p, parsed.analysis, true)
+    sb = doctor.storyboard
+    report(`剧本医生复诊 ${doctor.report.score} 分 · 修复 ${doctor.report.rounds} 轮`, 97)
   } catch {
     // 自检异常不影响已生成的分镜
   }
@@ -336,13 +336,11 @@ async function generateWithQualityCore(
     }
   }
 
-  report('知识库自检与专业规则修复', 96)
+  report('知识库自检与剧本医生复诊', 96)
   try {
-    const upgraded = applyKnowledgeUpgrade(sb, effectiveParams, analysis)
-    sb = upgraded.storyboard
-    if (upgraded.issues.length) {
-      report(`知识库自检修复 ${upgraded.issues.length} 处专业问题`, 97)
-    }
+    const doctor = runScriptDoctor(sb, effectiveParams, analysis)
+    sb = doctor.storyboard
+    report(`剧本医生复诊 ${doctor.report.score} 分 · 修复 ${doctor.report.rounds} 轮`, 97)
   } catch {
     // 自检异常不影响已生成的分镜
   }

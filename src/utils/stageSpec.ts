@@ -182,6 +182,7 @@ export const STAGE_SCHEMAS: Record<StageName, JsonSchema> = {
 }
 
 import { KNOWLEDGE_DIGEST } from './filmKnowledge'
+import { DOCTOR_DIGEST } from './scriptDoctor'
 
 // A/B/C/D 硬性标准：逐条可检查， injected 到各阶段 system prompt
 const FORMAT_STANDARDS = `A. 剧本格式硬性规范
@@ -222,6 +223,7 @@ const BLACKLIST_STANDARDS = `D. 反套路黑名单（出现即重写）
 const COMMON_SYSTEM = `你是三十年资深影视编剧与分镜师，文字有牢固文学功底，白描精准、留白有度、对话有潜台词。
 以下标准为硬性要求，逐条写进输出并在交稿前逐条自查，不得用空话代替：
 行业核心概念共识（按此校正叙事、视听与提示词）：${KNOWLEDGE_DIGEST}
+交付前评审—修复闭环：${DOCTOR_DIGEST}
 
 ${FORMAT_STANDARDS}
 
