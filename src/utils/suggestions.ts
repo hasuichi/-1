@@ -649,8 +649,8 @@ export function getSuggestionRound(pool: string[], roundIndex: number): string[]
   )
 }
 
-function termBigrams(text: string): Set<string> {
-  const clean = text.replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '')
+export function termBigrams(text: string): Set<string> {
+  const clean = (typeof text === 'string' ? text : '').replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '')
   const set = new Set<string>()
   for (let i = 0; i < clean.length - 1; i++) set.add(clean.slice(i, i + 2))
   return set

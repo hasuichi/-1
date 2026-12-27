@@ -53,8 +53,8 @@ function isGrounded(candidate: string, visual: string, nouns: string[]): boolean
   const body = stripDialoguePrefix(candidate)
   if (body.length < 4 || body.length > 30) return false
   if (BAD_SPEECH.test(body) || EMOTION_LABEL.test(body)) return false
-  // 允许复用原文短物件名与短语，但禁止整段照念（连续 12 字以上重合）
-  if (speechRepeatsPicture(body, visual, 12)) return false
+  // 允许复用原文物件名与经改写的短句，禁止整句照念（连续 16 字以上重合或原句直接包含改写句）
+  if (body === visual || visual.includes(body) || speechRepeatsPicture(body, visual, 16)) return false
   // 旁白至少锚定原文中的一个具体名词或时间词，杜绝脱离粘贴内容另起话题
   const time = visual.match(TIME_WORD)?.[0]
   return nouns.some(n => body.includes(n)) || Boolean(time && body.includes(time))
@@ -73,7 +73,7 @@ export function composePastedDialogue(scenes: ParsedScene[], enabled: boolean, s
   const hasOriginalSpeech = result.some(Boolean)
   const empty = scenes.map((_, i) => i).filter(i => !result[i])
   if (!empty.length) return result
-  const budget = Math.max(1, Math.min(empty.length, Math.round(scenes.length * (hasOriginalSpeech ? 0.3 : 0.45))))
+  const budget = Math.max(1, Math.min(empty.length, Math.round(scenes.length * (hasOriginalSpeech ? 0.55 : 0.7))))
 
   // 优先在转折、新信息与结尾处补旁白，不逐镜铺满
   const ranked = empty.map(i => {
@@ -117,6 +117,7 @@ export function composePastedDialogue(scenes: ParsedScene[], enabled: boolean, s
     if (curr) frames.push(`后来，${shorten(curr, 16)}。`)
     if (curr) frames.push(`直到${shorten(curr, 16)}。`)
     if (obj && time) frames.push(`${time}的这一处，轮到${obj}了。`)
+    if (curr) frames.push(`${rephrase(shorten(curr, 18))}。`)
 
     const offset = seed + i * 29
     const ordered = frames

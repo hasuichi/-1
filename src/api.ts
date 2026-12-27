@@ -27,8 +27,39 @@ import { runScriptPipeline, runStoryboardPipeline } from './utils/stagePipeline'
 import { researchForScript, researchForStoryboard, researchSelectedKeywords } from './utils/scriptResearch'
 import {
   buildAssociatedElements, buildThemeSupplementPool, expandFromSelectedKeywords,
-  getRelatedExtras, splitKeywords,
+  getRelatedExtras, isElementRelevant, splitKeywords, termBigrams,
 } from './utils/suggestions'
+import type { ThemeAnalysis } from './utils/cinematography'
+
+// 随机补充关键词的最终关联度闸门：必须通过主题锚点与词性校验，且不得凭空塞入弱相关物件
+function gateExtraItems(
+  candidates: string[],
+  baseElements: string[],
+  analysis: ThemeAnalysis,
+  hasCharacter: boolean,
+  selected: string[],
+  limit: number
+): string[] {
+  const anchorText = `${analysis.subject}${analysis.specificContent}${analysis.coreObject}${analysis.setting}${selected.join('')}${analysis.specificItems.join('')}`
+  const anchorGrams = termBigrams(anchorText)
+  const anchorChars = new Set(
+    `${analysis.coreObject}${selected.join('')}`.replace(/[的与和及在一只个把被了是Of]+/g, '').split('')
+      .filter(ch => /[一-龥]/.test(ch))
+  )
+  const out: string[] = []
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue
+    const item = raw.trim()
+    if (!isElementRelevant(item, analysis, hasCharacter, [...baseElements, ...out])) continue
+    const grams = termBigrams(item)
+    const sharedChars = [...item].filter(ch => anchorChars.has(ch)).length
+    const anchored = [...grams].some(g => anchorGrams.has(g)) || analysis.props.includes(item) || sharedChars >= 2
+    if (!anchored) continue
+    if (!out.includes(item)) out.push(item)
+    if (out.length >= limit) break
+  }
+  return out
+}
 
 export const MOCK_MODE = true                       // 改成 false 就切真实后端 /api/storyboard
 export const API_BASE = '/api'
@@ -257,19 +288,23 @@ async function generateWithQualityCore(
     analysis, hasCharacter, Math.min(24, needed), seedBase, retrievedKeywords, [...baseElements, ...expanded]
   )
   const trustedExtras = Array.from(new Set([...expanded, ...associated]))
-  const extraItems = needed > 0
+  const extraCandidates = needed > 0
     ? getRelatedExtras(
       [...extraPool, ...trustedExtras], baseElements, Math.min(24, needed), seedBase,
       analysis.specificItems, analysis, hasCharacter, trustedExtras, retrievedKeywords
     )
     : []
+  const extraItems = gateExtraItems(extraCandidates, baseElements, analysis, hasCharacter, selected, Math.min(2, needed))
   const scriptParams: GenerateParams = { ...params, extraItems }
   const model = params.scriptModel
   const modelReady = Boolean(model?.enabled && model.apiKey.trim() && model.model.trim())
   const useModelForScript = modelReady && model?.useForScript !== false
   const useModelForStoryboard = modelReady && Boolean(model?.useForStoryboard)
   const durations = distributeDuration(params.duration, shotCount)
-  const research = { ...scriptResearch, nouns: Array.from(new Set([...scriptResearch.nouns, ...extraItems])) }
+  const research = {
+    ...scriptResearch,
+    nouns: Array.from(new Set([...scriptResearch.nouns.filter(n => n && typeof n === 'string'), ...extraItems])),
+  }
   // 剧本链路：分阶段产出立意、人物、大纲与逐场剧本；外接模型失败时自动降级本地剧本引擎
   let scriptPlan = buildScriptPlan(scriptParams, analysis, category, shotCount, arcs, selected, research.nouns, durations)
   if (useModelForScript && model) {

@@ -106,19 +106,19 @@ export function speechMotifs(line: string): string[] {
 export function dialogueBudget(category: VideoCategory, total: number, hasCharacter: boolean): number {
   if (total <= 0) return 0
   const ratio: Record<VideoCategory, number> = {
-    电影: hasCharacter ? 0.45 : 0.2,
-    剧情短片: hasCharacter ? 0.5 : 0.22,
-    广告: hasCharacter ? 0.55 : 0.35,
-    纪录片: hasCharacter ? 0.5 : 0.4,
-    宣传片: hasCharacter ? 0.45 : 0.3,
-    短视频: hasCharacter ? 0.6 : 0.4,
-    音乐MV: hasCharacter ? 0.18 : 0.12,
-    预告片: hasCharacter ? 0.28 : 0.15,
-    教程科普: hasCharacter ? 0.6 : 0.45,
-    Vlog: hasCharacter ? 0.58 : 0.35,
+    电影: hasCharacter ? 0.8 : 0.62,
+    剧情短片: hasCharacter ? 0.82 : 0.65,
+    广告: hasCharacter ? 0.8 : 0.68,
+    纪录片: hasCharacter ? 0.78 : 0.7,
+    宣传片: hasCharacter ? 0.78 : 0.65,
+    短视频: hasCharacter ? 0.85 : 0.72,
+    音乐MV: hasCharacter ? 0.55 : 0.45,
+    预告片: hasCharacter ? 0.6 : 0.45,
+    教程科普: hasCharacter ? 0.85 : 0.75,
+    Vlog: hasCharacter ? 0.82 : 0.68,
   }
-  const raw = Math.round(total * (ratio[category] ?? 0.4))
-  const min = total >= 4 ? (hasCharacter ? 2 : 1) : 0
+  const raw = Math.round(total * (ratio[category] ?? 0.68))
+  const min = total >= 4 ? (hasCharacter ? 4 : 3) : total >= 2 ? 1 : 0
   return Math.max(min, Math.min(total, raw))
 }
 
@@ -342,7 +342,7 @@ function createSpeechMemory(): SpeechMemory {
 }
 
 function motifCap(total: number): number {
-  return total > 14 ? 2 : 1
+  return total > 10 ? 3 : 2
 }
 
 function acceptable(
@@ -350,7 +350,8 @@ function acceptable(
   prefix: '台词' | '旁白',
   input: DialogueInput,
   memory: SpeechMemory,
-  total: number
+  total: number,
+  relaxed = false
 ): boolean {
   const line = candidate.trim()
   if (!line || line.length < 3 || line.length > 30) return false
@@ -361,20 +362,20 @@ function acceptable(
   const norm = normalizeSpeech(line)
   if (memory.lines.some(prev =>
     prev === norm ||
-    speechSimilarity(prev, norm) >= 0.45 ||
-    norm.slice(0, 3) === prev.slice(0, 3) ||
-    (norm.length >= 5 && prev.length >= 5 && norm.slice(-4) === prev.slice(-4))
+    speechSimilarity(prev, norm) >= (relaxed ? 0.65 : 0.55) ||
+    (!relaxed && norm.length >= 5 && prev.length >= 5 && norm.slice(0, 4) === prev.slice(0, 4)) ||
+    (!relaxed && norm.length >= 6 && prev.length >= 6 && norm.slice(-4) === prev.slice(-4))
   )) return false
   const cap = motifCap(total)
   for (const motif of speechMotifs(line)) {
     if ((memory.motifs.get(motif) || 0) >= cap) return false
   }
   // 短台词不得复用同一核心动作词干，保证每句承担不同的戏剧动作
-  if (prefix === '台词' && norm.length <= 12) {
+  if (!relaxed && prefix === '台词' && norm.length <= 12) {
     const stems = speechStems(norm)
     if (stems.length && stems.some(stem => memory.stems.has(stem))) return false
   }
-  if (speechGroups(line).some(group => memory.groups.has(group))) return false
+  if (!relaxed && speechGroups(line).some(group => memory.groups.has(group))) return false
   return true
 }
 
@@ -424,7 +425,31 @@ export function selectSpeakingShots(inputs: DialogueInput[], enabled: boolean): 
   return chosen
 }
 
-function generateLine(input: DialogueInput, prefix: '台词' | '旁白', memory: SpeechMemory): string {
+// 物件锚定补句：库内短句用尽时，只依本镜具体物件生成不同动作的短句，不重复也不说教
+const GROUNDED_DIALOGUE = [
+  '「{obj}搁这边。」', '「我先看{obj}。」', '「{obj}换一头试试。」', '「{obj}还差半寸。」',
+  '「{obj}递给我。」', '「先从{obj}下手。」', '「{obj}别碰反了。」', '「{obj}压住就行。」',
+  '「{obj}再来一遍。」', '「{obj}这一处对了。」', '「{obj}先别合上。」', '「{obj}转过来。」',
+]
+const GROUNDED_NARRATION = [
+  '轮到{obj}，顺序跟着变了。', '{obj}挡住了下一步。', '这一下落到{obj}上。',
+  '{obj}转过半圈，后面的动作才接得上。', '先看清{obj}，再往后走。', '{obj}的那一面还没露出来。',
+  '再往里一点，{obj}才让开。', '动手之前，{obj}仍停在半途。',
+]
+
+function groundedFallback(input: DialogueInput, prefix: '台词' | '旁白', memory: SpeechMemory, relaxed: boolean): string {
+  const pool = prefix === '台词' ? GROUNDED_DIALOGUE : GROUNDED_NARRATION
+  for (const template of shuffled(pool, input.seed, input.index * 23 + 11)) {
+    const candidate = prefix === '台词' ? `「${fillObject(template.slice(1, -1), input)}」` : fillObject(template, input)
+    if (acceptable(candidate, prefix, input, memory, input.total, relaxed)) {
+      remember(memory, candidate)
+      return `${prefix}：${candidate}`
+    }
+  }
+  return ''
+}
+
+function generateLine(input: DialogueInput, prefix: '台词' | '旁白', memory: SpeechMemory, relaxed = false): string {
   if (prefix === '台词') {
     const chase = /(?:追逐|追赶|追杀|逃亡|逃跑)/.test(
       `${input.params.theme} ${input.params.specificContent || ''} ${input.beat?.action || ''}`
@@ -444,13 +469,12 @@ function generateLine(input: DialogueInput, prefix: '台词' | '旁白', memory:
     for (const template of pool) {
       const spoken = fillObject(template.replace(/^「|」$/g, ''), input)
       const candidate = `「${spoken}」`
-      if (acceptable(candidate, prefix, input, memory, input.total)) {
+      if (acceptable(candidate, prefix, input, memory, input.total, relaxed)) {
         remember(memory, candidate)
         return `${prefix}：${candidate}`
       }
     }
-    // 宁可静默也不重复或硬凑
-    return ''
+    return groundedFallback(input, prefix, memory, relaxed)
   }
 
   const categoryKey = input.params.videoCategory || '电影'
@@ -477,24 +501,36 @@ function generateLine(input: DialogueInput, prefix: '台词' | '旁白', memory:
   )
   for (const { line } of shuffled(candidates, input.seed, input.index * 19 + 7)) {
     const candidate = line
-    if (acceptable(candidate, prefix, input, memory, input.total)) {
+    if (acceptable(candidate, prefix, input, memory, input.total, relaxed)) {
       remember(memory, candidate)
       return `${prefix}：${candidate}`
     }
   }
-  return ''
+  return groundedFallback(input, prefix, memory, relaxed)
 }
 
-export function composeStoryboardDialogue(inputs: DialogueInput[], enabled: boolean): string[] {
+export function composeStoryboardDialogue(
+  inputs: DialogueInput[],
+  enabled: boolean,
+  existingLines: string[] = []
+): string[] {
   const result: string[] = inputs.map(() => '')
   if (!enabled || !inputs.length) return result
   const speaking = selectSpeakingShots(inputs, enabled)
   const memory = createSpeechMemory()
+  existingLines.filter(Boolean).forEach(line => remember(memory, stripDialoguePrefix(line)))
   // 按戏剧权重顺序落句，保证高潮 / 关键转折先拿到不重复的好句
   const ordered = Array.from(speaking).sort((a, b) => speakPriority(inputs[b]) - speakPriority(inputs[a]))
   for (const i of ordered) {
     const input = inputs[i]
     const line = generateLine(input, input.hasCharacter ? '台词' : '旁白', memory)
+    if (line) result[i] = line
+  }
+  // 补句：预算内仍空缺的镜，仅放宽词干/语义母题约束，仍严格禁止照念画面、说教与近重复
+  for (const i of ordered) {
+    if (result[i]) continue
+    const input = inputs[i]
+    const line = generateLine(input, input.hasCharacter ? '台词' : '旁白', memory, true)
     if (line) result[i] = line
   }
   return result

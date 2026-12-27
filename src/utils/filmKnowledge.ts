@@ -12,7 +12,9 @@ import { classifyKeywordAngle } from './suggestions'
 import { resolveVideoCategory } from './videoCategories'
 import {
   BAD_SPEECH,
+  composeStoryboardDialogue,
   dialogueBudget,
+  type DialogueInput,
   EMOTION_LABEL,
   normalizeSpeech,
   speechGroups,
@@ -203,7 +205,7 @@ function auditDialogueTrack(
   const issues: KnowledgeIssue[] = []
   const hasCharacter = sb.meta.hasCharacter !== false
   const budget = dialogueBudget(sb.meta.videoCategory, shots.length, hasCharacter)
-  const motifCap = shots.length > 14 ? 2 : 1
+  const motifCap = shots.length > 10 ? 3 : 2
   const motifs = new Map<string, number>()
   const stems = new Set<string>()
   const groups = new Set<string>()
@@ -240,9 +242,9 @@ function auditDialogueTrack(
     const norm = normalizeSpeech(body)
     if (accepted.some(prev =>
       normalizeSpeech(prev) === norm ||
-      speechSimilarity(prev, body) >= 0.45 ||
-      norm.slice(0, 3) === normalizeSpeech(prev).slice(0, 3) ||
-      (norm.length >= 5 && normalizeSpeech(prev).length >= 5 && norm.slice(-4) === normalizeSpeech(prev).slice(-4))
+      speechSimilarity(prev, body) >= 0.65 ||
+      (norm.length >= 5 && normalizeSpeech(prev).length >= 5 && norm.slice(0, 4) === normalizeSpeech(prev).slice(0, 4)) ||
+      (norm.length >= 6 && normalizeSpeech(prev).length >= 6 && norm.slice(-4) === normalizeSpeech(prev).slice(-4))
     )) {
       reject('台词语义去重', `第 ${i + 1} 镜对白与前文语义重复，已删去`)
       return
@@ -348,6 +350,49 @@ function auditProductionDesign(
   return issues
 }
 
+// 台词/旁白回填：用户开启配音时，若外接模型或本地选镜留下过多空镜，按已有台词语义去重后补足
+function backfillDialogue(
+  shots: Storyboard['shots'],
+  sb: Storyboard,
+  params: GenerateParams,
+  analysis: ThemeAnalysis
+): KnowledgeIssue[] {
+  const issues: KnowledgeIssue[] = []
+  if (params.defaultNarration === false || shots.length < 2) return issues
+  const target = Math.max(2, Math.ceil(shots.length * 0.5))
+  if (shots.filter(s => s.dialogue).length >= target) return issues
+  const category = resolveVideoCategory(sb.meta.videoCategory)
+  const hasCharacter = sb.meta.hasCharacter !== false
+  const inputs: DialogueInput[] = []
+  const idxMap: number[] = []
+  shots.forEach((shot, i) => {
+    if (shot.dialogue || i === 0) return
+    idxMap.push(i)
+    inputs.push({
+      arc: arcOf(shots.length === 1 ? 0 : i / (shots.length - 1)),
+      index: i,
+      total: shots.length,
+      hasCharacter,
+      category,
+      params,
+      analysis,
+      brief: shot.brief,
+      description: shot.description,
+      focus: analysis.coreObject,
+      seed: sb.globalVisual.seed,
+    })
+  })
+  if (!inputs.length) return issues
+  const lines = composeStoryboardDialogue(inputs, true, shots.map(s => s.dialogue))
+  idxMap.forEach((shotIdx, k) => {
+    if (lines[k]) {
+      shots[shotIdx].dialogue = lines[k]
+      issues.push({ shot: shotIdx + 1, rule: '留白与停顿/台词覆盖', detail: `第 ${shotIdx + 1} 镜补齐台词或旁白`, fixed: true })
+    }
+  })
+  return issues
+}
+
 // 用知识库自检并修正分镜：一镜一任务、以画面为先、节奏与光线一致、提示词三层结构化
 export function applyKnowledgeUpgrade(
   sb: Storyboard,
@@ -368,8 +413,11 @@ export function applyKnowledgeUpgrade(
   const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
   const seenBriefs: string[] = []
 
-  // 1. 对白 / 旁白全片通读自检（粘贴剧本模式跳过，保留原文台词）
-  if (!preserveSource) issues.push(...auditDialogueTrack(shots, sb, params))
+  // 1. 对白 / 旁白全片通读自检与必要回填（粘贴剧本模式跳过，保留原文台词与原文衍生）
+  if (!preserveSource) {
+    issues.push(...backfillDialogue(shots, sb, params, analysis))
+    issues.push(...auditDialogueTrack(shots, sb, params))
+  }
 
   shots.forEach((shot, i) => {
 

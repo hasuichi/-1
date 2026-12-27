@@ -19,7 +19,7 @@ interface Props {
   cooling: boolean
 }
 
-function ReadonlyField({ label, value, highlight, emphasis }: { label: string; value: string; highlight?: boolean; emphasis?: boolean }) {
+function ReadonlyField({ label, value, highlight, emphasis, emptyText = '（无）' }: { label: string; value: string; highlight?: boolean; emphasis?: boolean; emptyText?: string }) {
   return (
     <div>
       <div className="text-xs text-muted mb-1">{label}</div>
@@ -32,7 +32,7 @@ function ReadonlyField({ label, value, highlight, emphasis }: { label: string; v
               : 'border-border/70 bg-bg/40 text-slate-100'
         }`}
       >
-        {value || <span className="text-muted/60">（无）</span>}
+        {value || <span className="text-muted/60">{emptyText}</span>}
       </div>
     </div>
   )
@@ -134,7 +134,7 @@ function ShotCardInner({
         />
         <ReadonlyField label="光线" value={shot.lighting} />
         <ReadonlyField label="音效" value={shot.audio} />
-        <ReadonlyField label="台词/旁白" value={shot.dialogue} />
+        <ReadonlyField label="台词/旁白" value={shot.dialogue} emptyText="（留白）" />
         <ReadonlyField label="剪辑建议" value={shot.editingTip} />
         <ReadonlyField label="提示词建议" value={shot.promptSuggestion} />
         <ReadonlyField label="画面生成 AI 提示词" value={shot.prompt} highlight />
