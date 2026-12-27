@@ -19,6 +19,8 @@ import { buildScriptPlan } from './utils/scriptPlanner'
 import { normalizeThemeAnalysis } from './utils/narrativeLogic'
 import { applyKnowledgeUpgrade } from './utils/filmKnowledge'
 import { parsePastedScript } from './utils/pastedScript'
+import { createPastedStoryboard } from './utils/pastedStoryboard'
+import { composePastedDialogue } from './utils/pastedNarration'
 import { resolveStyleProfile } from './utils/styleProfiles'
 import { resolveVideoCategory } from './utils/videoCategories'
 import { runScriptPipeline, runStoryboardPipeline } from './utils/stagePipeline'
@@ -134,26 +136,24 @@ async function generateFromPastedScript(
   await sleep(180)
   const parsed = parsePastedScript(params.pastedScript || '', params)
   const p = parsed.effectiveParams
-  report(`已按原文拆分为 ${parsed.scenes.length} 个剧情节点`, 18)
+  report(`已按原文拆分为 ${parsed.scenes.length} 镜`, 18)
   const profile = resolveStyleProfile(p.style, p.customStyle)
   const category = resolveVideoCategory(p.videoCategory)
-  let sb = createDraftStoryboard(p, parsed.analysis, profile, category, parsed.plan)
-  // 全局视觉说明直接取自粘贴剧本原文，不混入主题联想或元叙述
-  sb = {
-    ...sb,
-    globalVisual: {
-      ...sb.globalVisual,
-      scene: `依据粘贴剧本：${parsed.scenes.map(s => s.visual).join('；').slice(0, 240)}`,
-    },
+  let sb = createPastedStoryboard(parsed, profile, category)
+
+  // 粘贴原文即唯一画面依据：只做标点整理与字段回填，绝不套用模板画面或改写原文台词/旁白
+  const syncDialogue = (storyboard: Storyboard): Storyboard => {
+    const lines = composePastedDialogue(parsed.scenes, p.defaultNarration !== false, storyboard.globalVisual.seed)
+    return {
+      ...storyboard,
+      shots: storyboard.shots.map((s, i) => ({
+        ...s,
+        description: parsed.scenes[i]?.visual || s.description,
+        dialogue: lines[i] || '',
+      })),
+    }
   }
-  const keepDialogue = (storyboard: Storyboard): Storyboard => ({
-    ...storyboard,
-    shots: storyboard.shots.map((s, i) => ({
-      ...s,
-      dialogue: p.defaultNarration === false ? '' : (parsed.scenes[i]?.dialogue || ''),
-    })),
-  })
-  sb = keepDialogue(sb)
+  sb = syncDialogue(sb)
 
   const model = p.scriptModel
   if (model?.enabled && model.apiKey.trim() && model.model.trim() && model.useForStoryboard) {
@@ -163,19 +163,7 @@ async function generateFromPastedScript(
       console.warn('外接分镜增强失败，已保留粘贴剧本的本地拆解：', e)
       report('外接分镜增强暂不可用，已保留本地分镜草稿', 56)
     }
-    sb = keepDialogue(sb)
-  }
-
-  const passes = qualityPasses(p)
-  for (let pass = 1; pass <= passes; pass++) {
-    report(`正在打磨粘贴剧本分镜 ${pass}/${passes}`, 58 + Math.round((pass / passes) * 36))
-    await sleep(p.qualityTier === 'deep' ? 720 : 600)
-    try {
-      sb = refineStoryboard(sb, pass, parsed.analysis, parsed.plan)
-    } catch {
-      // 单轮打磨异常不影响其余轮次与最终输出
-    }
-    sb = keepDialogue(sb)
+    sb = syncDialogue(sb)
   }
 
   report('知识库自检与专业规则修复', 96)

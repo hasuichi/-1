@@ -11,6 +11,7 @@ import { extractNounPhrases, isConcreteNoun } from './wordClass'
 export interface ParsedScene {
   visual: string
   dialogue: string
+  narration?: string
 }
 
 export interface PastedScriptResult {
@@ -29,7 +30,7 @@ const TABLE_ROW = /^\s*\|?\s*\d+\s*\|(.+?)\|?\s*$/
 const TIME_TAG = /\[?\d{1,2}:\d{2}(?:\s*[-~–]\s*\d{1,2}:\d{2})?\]?|（\s*\d+(?:\.\d+)?\s*秒\s*）|\(\s*\d+(?:\.\d+)?\s*s\s*\)/gi
 const TECH_PREFIX = /^(?:全景|中全景|远景|大远景|中景|中近景|近景|特写|大特写|固定机位|缓推|缓拉|急推|急拉|横移|横摇|纵摇|升降|环绕|跟拍|前跟|后跟|侧跟|手持跟拍|航拍俯冲)\s*[：:，,、\-]\s*/
 const QUOTED_DIALOGUE = /[「“"]([^」”"]{2,140})[」”"]/g
-const LABELED_DIALOGUE = /(?:台词|对白|旁白|人物对白)\s*[：:]\s*(.+?)(?=[；;。]|$)/g
+const LABELED_DIALOGUE = /(台词|对白|旁白|人物对白)\s*[：:]\s*(.+?)(?=[；;。]|$)/g
 
 function tidyText(raw: string): string {
   return (raw || '')
@@ -57,6 +58,10 @@ function splitRawScenes(raw: string): { blocks: string[]; hasMarkers: boolean } 
         blocks.push(current.join(' '))
         current = []
       }
+      continue
+    }
+    // 跳过表格表头行，避免「镜号 / 画面内容 / 台词」被当成一镜画面
+    if (trimmed.startsWith('|') && /镜号|画面内容|台词|景别|时长/.test(trimmed) && !/\d/.test(trimmed)) {
       continue
     }
     const table = trimmed.match(TABLE_ROW)
@@ -91,17 +96,20 @@ function splitRawScenes(raw: string): { blocks: string[]; hasMarkers: boolean } 
 function extractDialogueAndVisual(raw: string): ParsedScene {
   const quotes: string[] = []
   const labeled: string[] = []
+  const narration: string[] = []
   let visual = raw.replace(QUOTED_DIALOGUE, (_m, text: string) => {
     quotes.push(text.trim())
     return ' '
   })
-  visual = visual.replace(LABELED_DIALOGUE, (_m, text: string) => {
-    labeled.push(text.trim())
+  visual = visual.replace(LABELED_DIALOGUE, (_m, label: string, text: string) => {
+    const content = text.trim()
+    if (/旁白/.test(label)) narration.push(content)
+    else labeled.push(content)
     return ' '
   })
   visual = tidyText(visual)
   const dialogue = [...quotes, ...labeled].filter(Boolean).join('；')
-  return { visual, dialogue }
+  return { visual, dialogue, narration: narration.filter(Boolean).join('；') || undefined }
 }
 
 function parseScenes(raw: string): ParsedScene[] {
@@ -124,6 +132,7 @@ function parseScenes(raw: string): ParsedScene[] {
       grouped.push({
         visual: pair.map(p => p.visual).join(' '),
         dialogue: pair.map(p => p.dialogue).filter(Boolean).join('；'),
+        narration: pair.map(p => p.narration).filter(Boolean).join('；') || undefined,
       })
     }
     if (grouped.length >= 2) rawScenes = grouped
@@ -131,20 +140,35 @@ function parseScenes(raw: string): ParsedScene[] {
   return rawScenes
 }
 
+function joinSpeech(items: Array<string | undefined>): string | undefined {
+  return items.filter(Boolean).join('；') || undefined
+}
+
+// 原文拆句：仅在已有标点处切分，绝不凭空补写画面内容
+function splittableClauses(visual: string): string[] {
+  const semi = visual.split(/[；;。]/).map(tidyText)
+    .filter(c => c.length >= 6 && !/^(?:全景|中景|近景|特写|远景|固定机位|缓推|缓拉)$/.test(c))
+  if (semi.length >= 2) return semi
+  const comma = visual.split(/[，,]/).map(tidyText).filter(c => c.length >= 4)
+  return comma.length >= 2 ? comma : []
+}
+
 function fitSceneCount(scenes: ParsedScene[], target: number): ParsedScene[] {
   if (scenes.length === target) return scenes
   if (scenes.length > target) {
+    // 压缩镜数时按原顺序合并相邻内容，完整保留全部画面分句与全部台词/旁白，不丢弃任何原文
     return Array.from({ length: target }, (_, i) => {
       const from = Math.floor((i * scenes.length) / target)
       const to = Math.max(from + 1, Math.floor(((i + 1) * scenes.length) / target))
       const group = scenes.slice(from, to)
       return {
         visual: group.map(s => s.visual).join('；'),
-        dialogue: group.map(s => s.dialogue).filter(Boolean).join('；'),
+        dialogue: joinSpeech(group.map(s => s.dialogue)) || '',
+        narration: joinSpeech(group.map(s => s.narration)),
       }
     })
   }
-  // 场景少于目标镜头数时，只按原文已有分句拆分，不凭空杜撰内容
+  // 场景少于目标镜头数时，只按原文已有分句拆分；拆不动就保持原镜数，绝不复制或杜撰
   const out: ParsedScene[] = []
   const base = Math.floor(target / scenes.length)
   const extra = target % scenes.length
@@ -154,15 +178,20 @@ function fitSceneCount(scenes: ParsedScene[], target: number): ParsedScene[] {
       out.push(scene)
       return
     }
-    const semi = scene.visual.split(/[；;。]/).map(tidyText)
-      .filter(c => c.length >= 6 && !/^(?:全景|中景|近景|特写|远景|固定机位|缓推|缓拉)$/.test(c))
-    const comma = scene.visual.split(/[，,]/).map(tidyText).filter(c => c.length >= 4)
-    const usable = semi.length >= take ? semi : comma.length >= take ? comma : [scene.visual]
+    const usable = splittableClauses(scene.visual)
+    if (usable.length < take) {
+      out.push(scene)
+      return
+    }
     for (let k = 0; k < take; k++) {
-      out.push({ visual: usable[k] || usable[0], dialogue: k === 0 ? scene.dialogue : '' })
+      out.push({
+        visual: usable[k],
+        dialogue: k === 0 ? scene.dialogue : '',
+        narration: k === 0 ? scene.narration : undefined,
+      })
     }
   })
-  return out.slice(0, target)
+  return out
 }
 
 function rankNouns(text: string): string[] {
@@ -189,13 +218,13 @@ export function parsePastedScript(raw: string, params: GenerateParams): PastedSc
   const scenes = parseScenes(raw)
   if (!scenes.length) throw new Error('粘贴的剧本内容为空或无法识别，请至少填写一段可拍摄的画面描述')
 
-  const maxAllowed = Math.max(3, Math.min(80, Math.floor(params.duration / 2)))
+  // 镜数完全由粘贴剧本决定：自动=按原文段落/镜号一一对应；手动=仅在原文已有分句处拆或按序合并
+  const maxAllowed = Math.max(2, Math.min(80, Math.floor(params.duration / 2)))
   const requested = params.shotCountMode === 'fixed'
-    ? Math.max(3, Math.min(80, Math.round(params.fixedCount || scenes.length)))
+    ? Math.max(2, Math.min(80, Math.round(params.fixedCount || scenes.length)))
     : scenes.length
-  const expandable = scenes.reduce((sum, s) => sum + Math.min(3, Math.max(1,
-    s.visual.split(/[，,；;。]/).filter(c => tidyText(c).length >= 4).length)), 0)
-  const target = Math.max(Math.min(3, scenes.length), Math.min(maxAllowed, requested, expandable))
+  const expandable = scenes.reduce((sum, s) => sum + Math.max(1, splittableClauses(s.visual).length), 0)
+  const target = Math.max(1, Math.min(maxAllowed, requested, expandable))
   const fitted = fitSceneCount(scenes, target)
 
   const fullText = fitted.map(s => s.visual).join(' ')
@@ -232,9 +261,8 @@ export function parsePastedScript(raw: string, params: GenerateParams): PastedSc
     const nouns = rankNouns(scene.visual)
     const focus = nouns.find(n => n !== core) || core
     const supporting = nouns.find(n => n !== focus) || props.find(n => n !== focus) || core
-    const sentences = scene.visual.split(/[。；;]/).map(tidyText).filter(Boolean)
-    const action = (sentences[0] || scene.visual).slice(0, 110)
-    const effect = sentences.slice(1).join('；').slice(0, 90) || action.slice(0, 60)
+    const action = scene.visual
+    const effect = ''
     const prev = i > 0 ? fitted[i - 1] : undefined
     return {
       index: i,
@@ -249,7 +277,7 @@ export function parsePastedScript(raw: string, params: GenerateParams): PastedSc
       effect,
       cause: prev ? `承接上一镜：${prev.visual.slice(0, 40)}` : `剧本开篇：${scene.visual.slice(0, 40)}`,
       goal: action.slice(0, 46),
-      consequence: effect.slice(0, 46),
+      consequence: '',
       themeBeat: '',
       keywordCue: undefined,
       spineDriven: true,

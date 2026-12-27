@@ -84,12 +84,12 @@ export function speechSimilarity(a: string, b: string): number {
   return shared / Math.min(ga.size, gb.size)
 }
 
-// 判定台词/旁白是否照念画面：与画面文字存在 6 字以上连续重合即视为复述
-export function speechRepeatsPicture(line: string, picture: string): boolean {
+// 判定台词/旁白是否照念画面：默认 6 字以上连续重合视为复述；原文衍生旁白可放宽到 9 字（允许共用物件名）
+export function speechRepeatsPicture(line: string, picture: string, minOverlap = 6): boolean {
   const a = normalizeSpeech(line)
   const b = normalizeSpeech(picture)
-  if (a.length < 6 || b.length < 6) return false
-  for (let len = Math.min(10, a.length); len >= 6; len--) {
+  if (a.length < minOverlap || b.length < minOverlap) return false
+  for (let len = Math.min(12, a.length); len >= minOverlap; len--) {
     for (let i = 0; i <= a.length - len; i++) {
       if (b.includes(a.slice(i, i + len))) return true
     }

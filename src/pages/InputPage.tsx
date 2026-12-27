@@ -51,6 +51,8 @@ export default function InputPage({ onSuccess }: Props) {
   const { showToast } = useToast()
   const [inputMode, setInputMode] = useState<'theme' | 'script'>('theme')
   const [pastedScript, setPastedScript] = useState('')
+  const [pastedShotMode, setPastedShotMode] = useState<'auto' | 'custom'>('auto')
+  const [pastedFixedCount, setPastedFixedCount] = useState('8')
   const [theme, setTheme] = useState('')
   const [specificContent, setSpecificContent] = useState('')
   const [durationPreset, setDurationPreset] = useState<DurationPreset>(30)
@@ -392,8 +394,8 @@ export default function InputPage({ onSuccess }: Props) {
       customStyle: style === '自定义' ? customStyle.trim() : '',
       mood: isPaste ? '' : mood.trim(),
       pastedScript: isPaste ? pastedScript.trim() : undefined,
-      shotCountMode,
-      fixedCount: fixed,
+      shotCountMode: isPaste ? (pastedShotMode === 'custom' ? 'fixed' : 'auto') : shotCountMode,
+      fixedCount: isPaste ? Math.max(2, Math.min(80, Math.round(Number(pastedFixedCount) || 8))) : fixed,
       randomMin: rMin,
       randomMax: rMax,
       searchContext: searchContext.trim(),
@@ -473,8 +475,50 @@ export default function InputPage({ onSuccess }: Props) {
               placeholder={'可直接粘贴完整剧本、分场脚本、分镜表或逐段画面描述。例如：\n第 1 镜：清晨的钟表铺，老钟表匠把一只旧怀表放在工作台上，台灯照亮停住的指针。\n第 2 镜：他拧开后盖，镊子夹起一枚锈住的齿轮，指针轻轻颤了一下。\n台词：「还来得及。」'}
               className="w-full min-h-[240px] rounded-xl bg-bg/70 border border-border px-3.5 py-3 text-sm text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/25 resize-y leading-relaxed"
             />
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-xs text-slate-200 font-semibold">分镜数量</span>
+              <button
+                type="button"
+                onClick={() => setPastedShotMode('auto')}
+                className={`px-3 py-1.5 rounded-full text-xs transition-all ${pillClass(pastedShotMode === 'auto')}`}
+              >
+                按剧本自动
+              </button>
+              <button
+                type="button"
+                onClick={() => setPastedShotMode('custom')}
+                className={`px-3 py-1.5 rounded-full text-xs transition-all ${pillClass(pastedShotMode === 'custom')}`}
+              >
+                指定镜数
+              </button>
+              {pastedShotMode === 'custom' && (
+                <input
+                  type="number"
+                  min={2}
+                  max={80}
+                  value={pastedFixedCount}
+                  onChange={e => setPastedFixedCount(e.target.value)}
+                  className="w-20 rounded-lg bg-bg/80 border border-border px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-primary/60"
+                />
+              )}
+              <span className="text-[11px] text-muted">受总时长约束，每镜不少于 2 秒</span>
+            </div>
+            <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={defaultNarration}
+                onChange={e => setDefaultNarration(e.target.checked)}
+                className="mt-0.5 accent-primary"
+              />
+              <span className="text-xs text-slate-200 leading-relaxed">
+                <span className="font-semibold">生成台词 / 旁白</span>
+                <span className="block text-muted mt-0.5">
+                  原文台词逐字保留；无台词镜依据粘贴内容衍生改写克制旁白，不新增原文没有的情节。关闭则全程无台词与旁白。
+                </span>
+              </span>
+            </label>
             <p className="text-[11px] text-blue-100/85 leading-relaxed">
-              此模式完全忽略主题、具体内容、关键词、情绪基调与有无人物设置；人物、场景与台词均从粘贴剧本中识别，不另写新剧本，也不强行塞入关键词。支持「第 N 镜 / 镜头 N / 场景 N /  numbered / 短横线 / 空行分段 / 表格」等格式。
+              此模式完全忽略主题、具体内容、关键词、情绪基调与有无人物设置；画面描述严格取自粘贴原文，不另写新剧本。支持「第 N 镜 / 镜头 N / 场景 N / 数字编号 / 短横线 / 空行分段 / 表格」等格式。
             </p>
           </div>
         )}
