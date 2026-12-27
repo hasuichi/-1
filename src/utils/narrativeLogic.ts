@@ -217,6 +217,9 @@ function assignKeywordSlots(
     payoffBeat.keywordUse = payoffBeat.keywordUse
       ? `${payoffBeat.keywordUse}；${cueText}`
       : `在关键节点发挥叙事作用：${cueText}`
+    // 关键词必须进入叙事主干（目标与证据），而非仅作为画面边角注释
+    if (!setupBeat.goal.includes(term)) setupBeat.goal = `${setupBeat.goal}；围绕「${term}」建立第一处可见线索`
+    if (!payoffBeat.evidence.includes(term)) payoffBeat.evidence = `${payoffBeat.evidence}；「${term}」在此刻兑现为可见物证`
     pairs.push({ setup: `第 ${setupIdx + 1} 镜铺垫「${term}」`, payoff: `第 ${payoffIdx + 1} 镜以行动回收「${term}」` })
   })
   return pairs

@@ -676,6 +676,7 @@ export function buildScriptPlan(
   const blueprint = buildNarrativeBlueprint(params, analysis, category, count, arcs, selected)
 
   const logline = `围绕「${params.theme}」，${blueprint.protagonistWant}；核心阻力：${blueprint.antagonisticForce}；代价：${blueprint.cost}；核心问题：${blueprint.dramaticQuestion}` +
+    (selected.length ? `；叙事关键词支点（按铺垫→回收驱动剧情，不按镜头平均分配）：${selected.join('、')}` : '') +
     (analysis.specificContent ? `；具体内容要求：${analysis.specificContent}` : '') +
     (narrativeKeywords.length ? `；叙事关键词（融入动作、情绪与画面基调，不作物件名）：${narrativeKeywords.join('、')}` : '') +
     `；叙事结构遵循「${category.label}」：${category.structureHint}；逻辑准则：${NARRATIVE_METHOD}`
@@ -704,7 +705,7 @@ export function buildScriptPlan(
       supporting: logical.supporting,
       goal: `${logical.goal}；阻力：${logical.obstacle}`,
       action: logical.action,
-      effect: `${logical.evidence}；${logical.endState}`,
+      effect: `${logical.evidence}；${logical.endState}${logical.keywordUse ? `；${logical.keywordUse.split(/[；;]/)[0]}` : ''}`,
       cause: logical.cause,
       consequence: `${logical.valueShift}；${logical.endState}`,
       themeBeat: `${params.theme}：${logical.valueShift}`,

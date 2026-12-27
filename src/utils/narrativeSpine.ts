@@ -302,6 +302,23 @@ export function keywordUsage(
 ): string {
   const angle: KeywordAngle = classifyKeywordAngle(term)
   const salt = index % 3
+  // 质感/功能/气质类关键词必须转成「可看见的物证」，并保留关键词语义回声，避免被抽象套话吞掉
+  const SENSORY_TRAIT: Array<[RegExp, string]> = [
+    [/柔软|舒服|舒适|亲肤/, `${focus}被轻轻压出一道浅褶，边缘顺着手势弯折，显出「${term}」的质地`],
+    [/贴身|合身/, `${focus}顺着肩线贴合，抬臂时衣摆跟着移动却不移位，显出「${term}」的分寸`],
+    [/保暖|厚实|加厚|御寒/, `${focus}的织物拢住一层暖意，袖口收紧后边缘没有透风，「${term}」落在厚薄的层次里`],
+    [/轻薄|透气|速干|凉爽/, `${focus}在斜光下透出细微织纹，风过时布面轻轻鼓起，「${term}」从布料的舒展里可见`],
+    [/不起球|耐穿|耐磨|易收纳|可机洗|质检|品控/, `${focus}的织面与收边经得起近看，一处细节印证了「${term}」的可靠`],
+    [/美味|好吃|香|多汁|鲜嫩/, `${focus}被切开时露出新鲜层次，热气与光泽把「${term}」落在可见的质感上`],
+    [/高雅|优雅|典雅|宁静|安静|沉静/, `${focus}与${supporting}之间留出一段克制间距，光线放慢下来，显出「${term}」`],
+    [/生机|活力|欣欣向荣|繁盛|积极|乐观/, `${focus}在光里舒展开来，新生的枝芽与动静对照把「${term}」落在可见形态上`],
+    [/骄傲|自豪|庄重|恢弘/, `${focus}在开阔光线里稳稳立住，周围层次依次展开，显出「${term}」的分量`],
+  ]
+  const trait = SENSORY_TRAIT.find(([re]) => re.test(term))
+  if (trait) return trait[1]
+  if (angle === 'relation') {
+    return `${focus}与${supporting}的间距和光影随「${term}」收放，变化直接落在画面里`
+  }
   if (angle === 'object') {
     const other = term === focus || focus.includes(term) || term.includes(focus) ? supporting : focus
     return [
@@ -345,10 +362,10 @@ export function keywordUsage(
     const quiet = /安静|静谧|平静|沉静|克制|从容|柔和|温柔|舒缓|怀旧/.test(term)
     const lonely = /孤独|空旷|荒凉|孤寂|冷清|清冷/.test(term)
     const tense = /紧张|压抑|不安|紧绷|沉重|忧郁|阴郁/.test(term)
-    if (quiet) return `${focus}与${supporting}隔着一段舒缓距离，表面只留一处浅淡反光`
-    if (lonely) return `${focus}单独留在画面一侧，远端只剩${supporting}模糊的轮廓`
-    if (tense) return `${focus}与${supporting}几乎贴在一起，边沿收紧，光只落在窄窄一线`
-    return `${focus}置于开阔处，与${supporting}之间留出匀称的空隙`
+    if (quiet) return `${focus}与${supporting}隔着一段舒缓距离，表面只留一处浅淡反光，显出「${term}」`
+    if (lonely) return `${focus}单独留在画面一侧，远端只剩${supporting}模糊的轮廓，显出「${term}」`
+    if (tense) return `${focus}与${supporting}几乎贴在一起，边沿收紧，光只落在窄窄一线，显出「${term}」`
+    return `${focus}置于开阔处，与${supporting}之间留出匀称的空隙，显出「${term}」`
   }
   if (angle === 'concept') {
     // 概念词不是物件：化为可见物证、书页字样、旧地图、陈列、举止或纸面提问，绝不当作道具摆放

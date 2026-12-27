@@ -4,6 +4,8 @@
 import type { ShotSize, Storyboard } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import type { GenerateParams } from '../types'
+import { keywordUsage } from './narrativeSpine'
+import { classifyKeywordAngle } from './suggestions'
 
 export interface CoreConcept {
   id: string
@@ -99,6 +101,39 @@ function splitClauses(text: string): string[] {
   return text.split(/[；;]/).map(s => s.trim()).filter(Boolean)
 }
 
+// 相关性锚点：主题核心 + 主题词 + 具体内容词 + 全部已选关键词
+function relevanceAnchors(params: GenerateParams, analysis: ThemeAnalysis): string[] {
+  return Array.from(new Set([
+    analysis.coreObject,
+    params.theme.slice(0, 8),
+    ...analysis.themeTokens,
+    ...analysis.specificItems,
+    ...(params.specificContent ? extractAnchorNouns(params.specificContent) : []),
+    ...(params.selectedSuggestions || []),
+  ])).map(s => s.trim()).filter(s => s.length >= 2)
+}
+
+function extractAnchorNouns(text: string): string[] {
+  return text.split(/[，。；、,.;\s的与和及在把被向从为]+/).filter(s => s.length >= 2 && s.length <= 8)
+}
+
+// 按词性把关键词转成可入画、且不违和的具体句段
+function visibleKeywordClause(term: string, shot: Storyboard['shots'][number], analysis: ThemeAnalysis, hasCharacter: boolean): string {
+  void classifyKeywordAngle(term)
+  return keywordUsage(term, analysis.coreObject, shot.description.slice(0, 6), analysis, hasCharacter, Number(shot.no) || 0, '自然落在画面中')
+}
+
+function composeStructuredPrompt(shot: Storyboard['shots'][number], sb: Storyboard, params: GenerateParams, core: string, mainTone: string): void {
+  const briefCore = shot.brief.replace(/。$/, '')
+  const extraClauses = splitClauses(shot.description).filter(c => c && !briefCore.includes(c.slice(0, 10)))
+  const content = `${params.theme}中的${core}；${briefCore}${extraClauses.length ? `；${extraClauses[0]}` : ''}`
+  const style = `${params.style}${params.customStyle ? `·${params.customStyle}` : ''}；${mainTone}；${shot.lighting}`
+  const tech = `${shot.shotSize}；${shot.cameraMove}；${params.aspectRatio}画幅；24fps 电影感`
+  const negative = `避免：${sb.globalVisual.negativePrompt}`
+  shot.prompt = `画面内容：${content}。视觉风格：${style}。镜头技术：${tech}。${negative}`
+  shot.promptSuggestion = `${briefCore}（${shot.shotSize}·${shot.cameraMove}·${shot.lighting}）`
+}
+
 // 用知识库自检并修正分镜：一镜一任务、以画面为先、节奏与光线一致、提示词三层结构化
 export function applyKnowledgeUpgrade(
   sb: Storyboard,
@@ -112,6 +147,9 @@ export function applyKnowledgeUpgrade(
   const core = analysis.coreObject || params.theme.slice(0, 6)
   const mainTone = sb.globalVisual.colorTone || '统一克制的电影感色调'
   const mainLight = sb.globalVisual.lighting || '主光方向与影调全片一致'
+  const anchors = relevanceAnchors(params, analysis)
+  const hasCharacter = sb.meta.hasCharacter !== false
+  const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
 
   shots.forEach((shot, i) => {
     // 1. 对白：禁止解释主题与说教，改为画面自身承担（以画面为先 + 潜台词）
@@ -142,12 +180,14 @@ export function applyKnowledgeUpgrade(
       }
     }
 
-    // 3.5 主题漂移：每镜必须能看见主题核心或已选关键词之一，否则补回可见核心锚点
-    const anchors = Array.from(new Set([core, ...analysis.themeTokens, ...(params.selectedSuggestions || [])]))
-      .filter(t => t && t.length >= 2)
-    if (anchors.length && !anchors.some(a => `${shot.brief}${shot.description}`.includes(a))) {
-      issues.push({ shot: i + 1, rule: '主题锚定', detail: `第 ${i + 1} 镜未出现主题核心或关键词`, fixed: true })
-      shot.description = `${tidyText(shot.description)}；${core}在画面中保持可辨`
+    // 3.5 绝对相关性：每一镜的简述与描述都必须包含主题核心或已选关键词的可见锚点
+    const shotText = `${shot.brief}${shot.description}${shot.dialogue}`
+    if (anchors.length && !anchors.some(a => shotText.includes(a))) {
+      const anchor = selected.length ? selected[i % selected.length] : core
+      const clause = visibleKeywordClause(anchor, shot, analysis, hasCharacter) || `${anchor}在画面中保持可辨`
+      issues.push({ shot: i + 1, rule: '主题/关键词绝对相关', detail: `第 ${i + 1} 镜与主题及关键词完全无关，已锚定「${anchor}」`, fixed: true })
+      shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${anchor}在画面中清楚可见。`
+      shot.description = `${tidyText(shot.description)}；${clause}`
     }
 
     // 4. 光线一致性：统一主光描述，避免同场每镜换一套光
@@ -173,14 +213,25 @@ export function applyKnowledgeUpgrade(
     }
 
     // 6. 提示词三层结构化：内容骨架与风格/技术分离，固定项与可变项分明，去除简述与描述重复
-    const briefCore = shot.brief.replace(/。$/, '')
-    const extraClauses = splitClauses(shot.description).filter(c => c && !briefCore.includes(c.slice(0, 10)))
-    const content = `${params.theme}中的${core}；${briefCore}${extraClauses.length ? `；${extraClauses[0]}` : ''}`
-    const style = `${params.style}${params.customStyle ? `·${params.customStyle}` : ''}；${mainTone}；${shot.lighting}`
-    const tech = `${shot.shotSize}；${shot.cameraMove}；${params.aspectRatio}画幅；24fps 电影感`
-    const negative = `避免：${sb.globalVisual.negativePrompt}`
-    shot.prompt = `画面内容：${content}。视觉风格：${style}。镜头技术：${tech}。${negative}`
-    shot.promptSuggestion = `${shot.brief.replace(/。$/, '')}（${shot.shotSize}·${shot.cameraMove}·${shot.lighting}）`
+    composeStructuredPrompt(shot, sb, params, core, mainTone)
+  })
+
+  // 7. 关键词全局落位保障：每个已选关键词至少在 1 镜承担实质可见作用（不按镜头平均分配）
+  selected.forEach((term, k) => {
+    const present = shots.some(s => `${s.brief}${s.description}${s.dialogue}`.includes(term))
+    if (present) return
+    const angle = classifyKeywordAngle(term)
+    const idx = angle === 'action' || angle === 'relation'
+      ? Math.min(shots.length - 1, Math.floor(shots.length * 0.72))
+      : angle === 'concept'
+        ? Math.min(shots.length - 1, Math.floor(shots.length * 0.5))
+        : (k + 1) % shots.length
+    const shot = shots[idx]
+    const clause = visibleKeywordClause(term, shot, analysis, hasCharacter) || `${term}在画面中清楚可见`
+    issues.push({ shot: idx + 1, rule: '关键词实质落位', detail: `关键词「${term}」未在剧本中出现，已嵌入第 ${idx + 1} 镜`, fixed: true })
+    shot.description = `${tidyText(shot.description)}；${clause}`
+    shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${clause.slice(0, 18)}。`
+    composeStructuredPrompt(shot, sb, params, core, mainTone)
   })
 
   return { storyboard: { ...sb, shots }, issues }
