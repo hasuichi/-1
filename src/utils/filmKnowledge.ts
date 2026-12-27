@@ -6,6 +6,18 @@ import type { ThemeAnalysis } from './cinematography'
 import type { GenerateParams } from '../types'
 import { keywordUsage } from './narrativeSpine'
 import { classifyKeywordAngle } from './suggestions'
+import {
+  BAD_SPEECH,
+  dialogueBudget,
+  EMOTION_LABEL,
+  normalizeSpeech,
+  speechGroups,
+  speechMotifs,
+  speechRepeatsPicture,
+  speechStems,
+  speechSimilarity,
+  stripDialoguePrefix,
+} from './dialogueCraft'
 
 export interface CoreConcept {
   id: string
@@ -39,8 +51,13 @@ export const CORE_CONCEPTS: CoreConcept[] = [
   { id: 'goal-obstacle', name: '目标与阻力', rule: '谁发起、要什么、挡在前面的是什么；无阻力即「一顺」', layer: '场景' },
   { id: 'exposition', name: '信息织入', rule: '只为交代信息的场景应删去，把信息织入冲突场景', layer: '场景' },
   { id: 'subtext', name: '潜台词', rule: '嘴上说的与心里想的不一致，张力由此产生', layer: '对白' },
+  { id: 'subtext-dodge', name: '潜台词绕开一半', rule: '先写角色真正想说的，再绕开一半出口；想说「别走」，说的是「你把伞落这儿了」', layer: '对白' },
   { id: 'visual-first', name: '以画面为先', rule: '能用画面讲就不用台词；对白是遗憾的第二选择', layer: '对白' },
-  { id: 'dialogue-three', name: '对白三原则', rule: '简短精炼、贴合人设、暗藏深意', layer: '对白' },
+  { id: 'dialogue-three', name: '对白三原则', rule: '简短精炼、贴合人设、暗藏深意；每句须推进冲突、暴露人物、制造悬念或埋设伏笔，否则删去', layer: '对白' },
+  { id: 'voice-register', name: '人物语域', rule: '遮住名字仍能分辨谁在说话；口语短句、符合身份处境与前后关系，不写说明书和情绪标签', layer: '对白' },
+  { id: 'vo-invisible', name: '旁白只补不可见', rule: '旁白讲「为什么、之后怎样」，对照画面删去一切重叠；强画面与关键时刻保持无词', layer: '对白' },
+  { id: 'silence-beat', name: '留白与停顿', rule: '不为凑数逐镜配词，关键处用沉默与动作传递；长短交替，不连续堆叠台词', layer: '对白' },
+  { id: 'speech-dedup', name: '台词语义去重', rule: '同一句法、同一套话母题全片至多一次；按语义而非字面比对，杜绝车轱辘话', layer: '对白' },
   { id: 'genre-contract', name: '类型契约', rule: '先满足类型惯例，再以变奏超越期待', layer: '类型' },
   { id: 'genre-mix', name: '混合类型', rule: '当代主流是类型模块组合（悬疑+情感、纪实+科普）', layer: '类型' },
   { id: 'one-shot-one-task', name: '一镜一任务', rule: '一镜只承载一个主要动作或一次信息变化，新增视觉重点即切镜', layer: '分镜' },
@@ -87,7 +104,6 @@ export interface KnowledgeIssue {
   fixed: boolean
 }
 
-const EXPLAINING_DIALOGUE = /因为.*所以|这就是|所谓|明白|道理|意义在于|主题是|要懂得|告诉我们|总结一下|记住|一定要|应该学会/
 const JARGON_BRIEF = /焦点|陪衬|母题|构图|景深|景别|光影|纵深|视觉中心|层次清楚|位置明确|清晰可辨|间距清楚|叙事|张力|氛围感|情绪价值/
 const MULTI_ACTION = /^[^\n]*，[^\n]*，[^\n]*，[^\n]*，/
 const WIDE_SIZES: ShotSize[] = ['大远景', '远景', '全景', '中全景']
@@ -167,6 +183,82 @@ function composeStructuredPrompt(shot: Storyboard['shots'][number], sb: Storyboa
   shot.promptSuggestion = `${briefCore}（${shot.shotSize}·${shot.cameraMove}·${shot.lighting}）`
 }
 
+// 对白 / 旁白全片通读自检：必要性、语义去重、声画不重述、语域与留白
+function auditDialogueTrack(
+  shots: Storyboard['shots'],
+  sb: Storyboard,
+  params: GenerateParams
+): KnowledgeIssue[] {
+  const issues: KnowledgeIssue[] = []
+  const hasCharacter = sb.meta.hasCharacter !== false
+  const budget = dialogueBudget(sb.meta.videoCategory, shots.length, hasCharacter)
+  const motifCap = shots.length > 14 ? 2 : 1
+  const motifs = new Map<string, number>()
+  const stems = new Set<string>()
+  const groups = new Set<string>()
+  const accepted: string[] = []
+  let spoken = 0
+  let streak = 0
+
+  shots.forEach((shot, i) => {
+    const raw = (shot.dialogue || '').trim()
+    if (!raw) { streak = 0; return }
+    const prefix = /^台词\s*[：:]/.test(raw) ? '台词' : /^旁白\s*[：:]/.test(raw) ? '旁白' : ''
+    const body = stripDialoguePrefix(raw)
+    const reject = (rule: string, detail: string) => {
+      issues.push({ shot: i + 1, rule, detail, fixed: true })
+      shot.dialogue = ''
+      streak = 0
+    }
+    if (!body) { reject('留白与停顿', `第 ${i + 1} 镜对白为空壳`); return }
+    if (spoken >= budget) { reject('留白与停顿', `第 ${i + 1} 镜超出全片开口密度上限，改为静默`); return }
+    if (streak >= 2) { reject('留白与停顿', `第 ${i + 1} 镜连续开口过多，留出停顿`); return }
+    if (!hasCharacter && prefix === '台词') { reject('画外音契约', `第 ${i + 1} 镜无人物却写了台词`); return }
+    if (BAD_SPEECH.test(body) || EMOTION_LABEL.test(body)) {
+      reject('以画面为先/潜台词', `第 ${i + 1} 镜对白含解释说教或情绪标签`)
+      return
+    }
+    if (speechRepeatsPicture(body, shot.brief) || speechRepeatsPicture(body, shot.description)) {
+      reject('旁白只补不可见', `第 ${i + 1} 镜对白照念画面，已改为无词`)
+      return
+    }
+    const norm = normalizeSpeech(body)
+    if (accepted.some(prev =>
+      normalizeSpeech(prev) === norm ||
+      speechSimilarity(prev, body) >= 0.45 ||
+      norm.slice(0, 3) === normalizeSpeech(prev).slice(0, 3) ||
+      (norm.length >= 5 && normalizeSpeech(prev).length >= 5 && norm.slice(-4) === normalizeSpeech(prev).slice(-4))
+    )) {
+      reject('台词语义去重', `第 ${i + 1} 镜对白与前文语义重复，已删去`)
+      return
+    }
+    const newMotifs = speechMotifs(body)
+    if (newMotifs.some(m => (motifs.get(m) || 0) >= motifCap)) {
+      reject('避免套话重复', `第 ${i + 1} 镜重复出现套话词，已删去`)
+      return
+    }
+    const newStems = prefix === '台词' && norm.length <= 12 ? speechStems(norm) : []
+    if (newStems.length && newStems.some(stem => stems.has(stem))) {
+      reject('台词语义去重', `第 ${i + 1} 镜复用同一核心动作，已删去`)
+      return
+    }
+    const newGroups = speechGroups(body)
+    if (newGroups.some(group => groups.has(group))) {
+      reject('台词语义去重', `第 ${i + 1} 镜与前文表达同一语义母题，已删去`)
+      return
+    }
+    if (!prefix) shot.dialogue = `${hasCharacter ? '台词' : '旁白'}：${body}`
+    accepted.push(body)
+    newMotifs.forEach(m => motifs.set(m, (motifs.get(m) || 0) + 1))
+    newStems.forEach(stem => stems.add(stem))
+    newGroups.forEach(group => groups.add(group))
+    spoken++
+    streak++
+  })
+  void params
+  return issues
+}
+
 // 用知识库自检并修正分镜：一镜一任务、以画面为先、节奏与光线一致、提示词三层结构化
 export function applyKnowledgeUpgrade(
   sb: Storyboard,
@@ -186,12 +278,10 @@ export function applyKnowledgeUpgrade(
   const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
   const seenBriefs: string[] = []
 
+  // 1. 对白 / 旁白全片通读自检（粘贴剧本模式跳过，保留原文台词）
+  if (!preserveSource) issues.push(...auditDialogueTrack(shots, sb, params))
+
   shots.forEach((shot, i) => {
-    // 1. 对白：禁止解释主题与说教，改为画面自身承担（以画面为先 + 潜台词）
-    if (!preserveSource && shot.dialogue && EXPLAINING_DIALOGUE.test(shot.dialogue)) {
-      issues.push({ shot: i + 1, rule: '以画面为先/潜台词', detail: `第 ${i + 1} 镜对白含解释性说教`, fixed: true })
-      shot.dialogue = ''
-    }
 
     // 2. 画面简述：可懂的人话，禁止术语与超长堆叠
     if (!preserveSource && (JARGON_BRIEF.test(shot.brief) || shot.brief.length > 46)) {

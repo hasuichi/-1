@@ -18,15 +18,15 @@ import {
   formatEditingEffect,
   formatLighting,
   isValidConcreteVisual,
-  NO_CHARACTER_NARRATION,
   type Arc,
   type EditingEffect,
   type ThemeAnalysis,
 } from './cinematography'
+import { composeStoryboardDialogue, type DialogueInput } from './dialogueCraft'
 import { buildAssociatedElements, buildThemeSupplementPool, getRelatedExtras, isNearDuplicate, splitKeywords } from './suggestions'
 import { isConcreteNoun } from './wordClass'
 import { sanitizeVisualDescription, visualSimilarity } from './visualSanity'
-import { buildScriptPlan, composeShotVisual, refreshScriptBeat, type ScriptBeat, type ScriptPlan } from './scriptPlanner'
+import { buildScriptPlan, composeShotVisual, refreshScriptBeat, type ScriptPlan } from './scriptPlanner'
 import {
   adaptCameraMoveToVisual,
   adaptLightingToVisual,
@@ -153,123 +153,6 @@ function composeAudio(
   return `${prefix}；${foley}；${tail}；${category.audioStyle}；${analysis.audio}；配合「${effect.name}」做声音衔接`
 }
 
-// 从剧本中提炼一句简单、可听的短句：台词/旁白只允许陈述本镜真实发生的事，不杜撰情节或硬塞主题口号
-const HUMAN_ACTION = /把|将|拿|放|推|拉|翻|合|打开|关上|走近|靠近|退|停|按住|扶|抬|移|摆|收|看|等|找|驻足|拾|提起|松开|按住/
-const NARRATION_NOISE =
-  /空间关系|位置分明|层次分明|清晰可辨|清晰呈现|视觉中心|间距清楚|位置未变|位置较前镜改变|留在原处|保持平稳间距|表面痕迹|提供支点|被确认|边缘与接缝|位于一侧|位于|停在|叠成前后两层|画面中可数出/
-
-function spokenClause(text: string, requireHumanAction = false): string {
-  const first = text.split(/[；;]/)[0] || ''
-  return first.split(/[，,]/).map(s => s.trim())
-    .filter(s => s.length >= 4 && s.length <= 24 && !NARRATION_NOISE.test(s))
-    .filter(s => !requireHumanAction || HUMAN_ACTION.test(s))
-    .map(s => s
-      .replace(/^一名[^，。；]*(?:的人物|人物)[，,]?/, '')
-      .replace(/^(人物|她|他)[，,]?/, '')
-      .replace(/^(将|把)/, '把')
-      .replace(/[。！？]$/, '')
-      .trim())
-    .find(s => s.length >= 4 && s.length <= 24) || ''
-}
-
-function composeDialogue(
-  arc: Arc,
-  category: VideoCategoryProfile,
-  hasCharacter: boolean,
-  seed: number,
-  index: number,
-  focus: string,
-  usedLines: Set<string>,
-  beat?: ScriptBeat
-): string {
-  const effect = beat ? spokenClause(beat.effect, false) : ''
-  let line = ''
-  if (hasCharacter) {
-    // 人物台词写潜台词，不照念动作、不背主题口号；长短句交替，留出人物没说破的部分
-    const subtext: Record<Arc, string[]> = {
-      opening: [
-        '「一直都放在这儿？」',
-        '「我还以为早就不在了。」',
-        '「先别动它，让我看一眼。」',
-        `「${focus}还在原处。」`,
-      ],
-      development: [
-        '「你注意到没有，边角和从前不一样了。」',
-        '「再偏一点，就对上了。」',
-        '「好像还差一口气。」',
-        `「${focus}的位置，我记错了。」`,
-      ],
-      climax: [
-        '「原来在这里。」',
-        '「幸好当时没扔。」',
-        '「这一下，总算接上了。」',
-        '「……我没想过会是这个样子。」',
-      ],
-      ending: [
-        '「就这样吧。」',
-        '「留着它，也挺好。」',
-        '「明天再来看一眼。」',
-        `「${focus}就交给这里了。」`,
-      ],
-    }
-    const pool = [...subtext[arc], ...Object.values(subtext).flat(), ...category.dialogueLines[arc]]
-      .filter(l => !usedLines.has(l) && !/关于|主题|故事|镜头|观众/.test(l))
-    line = pool.length ? pick(pool, seed + index, index * 7 + 3) : '「……」'
-  } else {
-    // 无人物旁白：一句克制、自然的观察，不照抄整段画面描述，也不提「人物/往里走」
-    const detail = effect || beat?.action || ''
-    const detailClean = detail.replace(/人物|她|他|脚步|双手|面部|指尖/g, '').trim()
-    // 位置/间距类套话不适合直接念成旁白，改用自然观察句
-    const positional = /位于|停在|留在原处|位置|间距|相接|纵深处|一侧|边角与接缝|表面可见|保持原位|提供支点|清晰可辨|层次/.test(detailClean)
-    // 位置类细节不适合直接织进抒情句，改用不含具体位置的意象句
-    const safeDetail = positional ? '' : detailClean
-    const themeLine = beat?.themeBeat && beat.themeBeat.length <= 30
-      ? `${beat.themeBeat.replace(/[；。]$/, '')}。`
-      : ''
-    const consequenceLine = beat?.consequence && beat.consequence.length <= 28
-      ? `${beat.consequence.replace(/[；。]$/, '')}。`
-      : ''
-    const literaryArc: Record<Arc, string[]> = {
-      opening: [
-        `光先落在${focus}上，四周还留着未醒的安静。`,
-        `${focus}静静待着，像在等一个迟来的起头。`,
-      ],
-      development: [
-        safeDetail ? `${safeDetail}，一点细微的变动牵动了整片安静。` : `变化沿着${focus}的边缘慢慢铺开，没有谁惊动它。`,
-        `变化沿着${focus}的边缘慢慢铺开，没有谁惊动它。`,
-      ],
-      climax: [
-        safeDetail ? `就在这一瞬，${safeDetail}。` : '所有沉默都收在这一下里，才有了这一瞬。',
-        `所有沉默都收在${focus}上，才有了这一下。`,
-      ],
-      ending: [
-        safeDetail ? `${safeDetail}，余下的部分交给光。` : '一切慢下来，光把这一刻的痕迹留在原处。',
-        `一切慢下来，${focus}把这一刻的痕迹留在原处。`,
-      ],
-    }
-    const candidates = positional
-      ? [
-          themeLine,
-          consequenceLine,
-          literaryArc[arc][(index + seed) % literaryArc[arc].length],
-          NO_CHARACTER_NARRATION[arc][(index + seed) % NO_CHARACTER_NARRATION[arc].length],
-        ]
-      : [
-          themeLine,
-          safeDetail ? `${safeDetail}，余下的安静留在光里。` : '',
-          ...literaryArc[arc],
-          consequenceLine,
-          safeDetail ? `${safeDetail}。` : '',
-        ]
-    const natural = candidates.find(s =>
-      s && s.length <= 32 && !usedLines.has(s) && !/关于|主题|故事|镜头|观众|没有人物|NARRATION/.test(s)
-    )
-    line = natural || NO_CHARACTER_NARRATION[arc].filter(l => !usedLines.has(l))[0] || NO_CHARACTER_NARRATION[arc][0]
-  }
-  usedLines.add(line)
-  return `${hasCharacter ? '台词' : '旁白'}：${line}`
-}
-
 export function buildGlobalVisual(
   params: GenerateParams,
   profile: StyleProfile,
@@ -381,7 +264,7 @@ export function createDraftStoryboard(
     : buildScriptPlan(params, analysis, category, count, arcs, selected, [], durations)
   const usedSignatures = new Set<string>()
   const usedDescriptions = new Set<string>()
-  const usedDialogue = new Set<string>()
+  const dialogueInputs: DialogueInput[] = []
   const usedLightNotes = new Set<string>()
   const recentSizes: ShotSize[] = []
   let prevMove: CameraMove | undefined
@@ -414,9 +297,20 @@ export function createDraftStoryboard(
     const cameraMove = adaptCameraMoveToVisual(visual, shotSize, arc, category, seed, i, prevMove)
     prevMove = cameraMove
     const lighting = adaptLightingToVisual(visual, analysis, arc, usedLightNotes)
-    const dialogue = defaultNarration
-      ? composeDialogue(arc, category, hasCharacter, seed, i, beat.focus || analysis.coreObject, usedDialogue, beat)
-      : ''
+    dialogueInputs.push({
+      arc,
+      index: i,
+      total: count,
+      hasCharacter,
+      category,
+      params,
+      analysis,
+      beat,
+      brief,
+      description,
+      focus: beat.focus || analysis.coreObject,
+      seed,
+    })
     const shotBase = { brief, shotSize, cameraMove, description, lighting }
 
     return {
@@ -429,7 +323,7 @@ export function createDraftStoryboard(
       description,
       lighting,
       audio: composeAudio(editing, analysis, arc, category, beat.focus || analysis.coreObject, i),
-      dialogue,
+      dialogue: '',
       editingTip: formatEditingEffect(editing),
       prompt: buildPrompt(shotBase, gv, aspectRatio, {
         theme,
@@ -443,6 +337,9 @@ export function createDraftStoryboard(
       imageError: '',
     }
   })
+
+  const dialogues = composeStoryboardDialogue(dialogueInputs, defaultNarration)
+  shots.forEach((shot, i) => { shot.dialogue = dialogues[i] || '' })
 
   return {
     meta: {
