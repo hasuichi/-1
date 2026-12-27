@@ -1,4 +1,5 @@
 import type { VideoCategory } from '../types'
+import { KNOWLEDGE_DIGEST } from './filmKnowledge'
 
 // 三十年资深编剧的角色设定与专业标准：供外接模型 SYSTEM_PROMPT 与本地剧本润色共用
 export const SCREENWRITER_PERSONA = `你是一位有三十年影视与影像剧本经验的资深编剧，兼通剧情片、纪录影像、广告、短片、预告片与音乐影像。你的文字有牢固的文学功底：白描精准、留白有度、对话有潜台词，结构懂得「以小见大」，从不靠形容词堆砌或说教替代叙事。你写的每一镜都先是一段真实发生的事，再是一幅可以拍摄的画：动作有动机，物件有来历，光线有时间感，结尾有回响。`
@@ -62,5 +63,6 @@ export function buildCraftPrompt(
     `类型专属语法：${GENRE_CRAFT[category] || GENRE_CRAFT.电影}`,
     `人物设置：${hasCharacter ? '有人物，人物少而动机清楚，对白有潜台词、不喊口号' : '无人物，全片以空间、光线、物件、声音与时间推进，不出现人物、对白或身体痕迹'}`,
     `写作体量：共 ${shotCount} 镜，每镜只写镜框内可见的具象事实，主次分明，留出可拍摄的余地。`,
+    `行业核心概念共识：${KNOWLEDGE_DIGEST}`,
   ].join('\n')
 }

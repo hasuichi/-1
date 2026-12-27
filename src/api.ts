@@ -17,6 +17,7 @@ import {
 } from './utils/storyboardEngine'
 import { buildScriptPlan } from './utils/scriptPlanner'
 import { normalizeThemeAnalysis } from './utils/narrativeLogic'
+import { applyKnowledgeUpgrade } from './utils/filmKnowledge'
 import { runScriptPipeline, runStoryboardPipeline } from './utils/stagePipeline'
 import { researchForScript, researchForStoryboard, researchSelectedKeywords } from './utils/scriptResearch'
 import {
@@ -268,6 +269,17 @@ async function generateWithQualityCore(
     } catch {
       // 单轮打磨异常不影响其余轮次与最终输出
     }
+  }
+
+  report('知识库自检与专业规则修复', 96)
+  try {
+    const upgraded = applyKnowledgeUpgrade(sb, effectiveParams, analysis)
+    sb = upgraded.storyboard
+    if (upgraded.issues.length) {
+      report(`知识库自检修复 ${upgraded.issues.length} 处专业问题`, 97)
+    }
+  } catch {
+    // 自检异常不影响已生成的分镜
   }
 
   report('正在对齐时长并校验脚本逻辑', 97)

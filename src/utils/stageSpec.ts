@@ -181,6 +181,8 @@ export const STAGE_SCHEMAS: Record<StageName, JsonSchema> = {
   },
 }
 
+import { KNOWLEDGE_DIGEST } from './filmKnowledge'
+
 // A/B/C/D 硬性标准：逐条可检查， injected 到各阶段 system prompt
 const FORMAT_STANDARDS = `A. 剧本格式硬性规范
 - 场景标题统一格式：「场次号 内/外景 地点 日/夜」，例：「3 内景 便利店 夜」。
@@ -217,6 +219,8 @@ const BLACKLIST_STANDARDS = `D. 反套路黑名单（出现即重写）
 
 const COMMON_SYSTEM = `你是三十年资深影视编剧与分镜师，文字有牢固文学功底，白描精准、留白有度、对话有潜台词。
 以下标准为硬性要求，逐条写进输出并在交稿前逐条自查，不得用空话代替：
+行业核心概念共识（按此校正叙事、视听与提示词）：${KNOWLEDGE_DIGEST}
+
 ${FORMAT_STANDARDS}
 
 ${REALITY_STANDARDS}

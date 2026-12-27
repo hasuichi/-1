@@ -1,0 +1,187 @@
+// 影视与影像创作核心知识库（由公开编剧、导演、剪辑、分镜与 AI 提示词工程共识蒸馏）
+// 与纯提示词不同，本文件同时提供「程序可直接执行的诊断与修复规则」，让本地引擎也具备专业判断力。
+
+import type { ShotSize, Storyboard } from '../types'
+import type { ThemeAnalysis } from './cinematography'
+import type { GenerateParams } from '../types'
+
+export interface CoreConcept {
+  id: string
+  name: string
+  rule: string
+  layer: '结构' | '人物' | '场景' | '对白' | '类型' | '分镜' | '视听' | '剪辑' | 'AI提示词'
+}
+
+// 覆盖本领域约 80% 高频共识概念的压缩索引：供提示词注入与本地规则检索共用
+export const CORE_CONCEPTS: CoreConcept[] = [
+  { id: 'beat', name: '节拍', rule: '动作与反应的最小交换，是结构的原子', layer: '结构' },
+  { id: 'scene-turn', name: '场景价值翻转', rule: '场景首尾价值极性必须不同，否则只是交代信息的水场', layer: '结构' },
+  { id: 'sequence', name: '序列', rule: '若干场景合成一次中等转折，逐级抬高冲击', layer: '结构' },
+  { id: 'three-act', name: '三幕结构', rule: '建置 25% / 对抗 50% / 解决 25%，比例是锚点不是公式', layer: '结构' },
+  { id: 'five-parts', name: '五部分设计', rule: '激励事件→进展纠葛→危机→高潮→结局，缺一不可', layer: '结构' },
+  { id: 'inciting', name: '激励事件', rule: '前 25% 内打破平衡，迫使主角出手', layer: '结构' },
+  { id: 'gap', name: '鸿沟与转折', rule: '预期结果与现实结果裂开一道缝，迫使人物以更大赌注再次行动', layer: '结构' },
+  { id: 'crisis', name: '危机必备场景', rule: '静态时刻里必须做出全片关键抉择，情感高点', layer: '结构' },
+  { id: 'climax', name: '高潮', rule: '由危机激发的不可撤回行动，不是台词宣告', layer: '结构' },
+  { id: 'control-idea', name: '主控思想', rule: '价值加原因的一句话，由结局价值确立', layer: '结构' },
+  { id: 'beat-sheet', name: '十五节拍表', rule: '开场画面→主题陈述→铺垫→催化剂→争论→进入二幕→B故事→游戏→中点→逼近→一无所有→暗夜→进入三幕→结局→终场镜像', layer: '结构' },
+  { id: 'mirror', name: '终场镜像', rule: '结尾以开篇物件的不同状态呼应，证明变化', layer: '结构' },
+  { id: 'open-closed', name: '大情节与小情节', rule: '大情节单一主角因果闭合；小情节内在冲突、开放式结局', layer: '结构' },
+  { id: 'pacing-wave', name: '松紧交替', rule: '安稳积攒情绪、突发矛盾爆发，不可持续紧绷或长久平淡', layer: '结构' },
+  { id: 'surface-desire', name: '表层欲望', rule: '肉眼可见的具体追求，驱动情节', layer: '人物' },
+  { id: 'deep-need', name: '深层需求', rule: '潜意识渴求，常与表层欲望矛盾，决定人物真相', layer: '人物' },
+  { id: 'choice-under-pressure', name: '压力下选择', rule: '人物真相只由高风险时刻的选择验证', layer: '人物' },
+  { id: 'arc', name: '人物弧光', rule: '价值本性的翻转，须由对应事件触发，不能凭空改变', layer: '人物' },
+  { id: 'four-forces', name: '四类对抗力量', rule: '他人、性格缺陷、环境世道、内心道德挣扎', layer: '人物' },
+  { id: 'three-conflicts', name: '三层冲突', rule: '内心、人际、外部环境叠加构成剧情引擎', layer: '人物' },
+  { id: 'goal-obstacle', name: '目标与阻力', rule: '谁发起、要什么、挡在前面的是什么；无阻力即「一顺」', layer: '场景' },
+  { id: 'exposition', name: '信息织入', rule: '只为交代信息的场景应删去，把信息织入冲突场景', layer: '场景' },
+  { id: 'subtext', name: '潜台词', rule: '嘴上说的与心里想的不一致，张力由此产生', layer: '对白' },
+  { id: 'visual-first', name: '以画面为先', rule: '能用画面讲就不用台词；对白是遗憾的第二选择', layer: '对白' },
+  { id: 'dialogue-three', name: '对白三原则', rule: '简短精炼、贴合人设、暗藏深意', layer: '对白' },
+  { id: 'genre-contract', name: '类型契约', rule: '先满足类型惯例，再以变奏超越期待', layer: '类型' },
+  { id: 'genre-mix', name: '混合类型', rule: '当代主流是类型模块组合（悬疑+情感、纪实+科普）', layer: '类型' },
+  { id: 'one-shot-one-task', name: '一镜一任务', rule: '一镜只承载一个主要动作或一次信息变化，新增视觉重点即切镜', layer: '分镜' },
+  { id: 'four-watch-questions', name: '分镜四问', rule: '看谁、做什么、什么空间关系、此刻最该注意什么', layer: '分镜' },
+  { id: 'show-not-tell', name: '只写可见', rule: '写外化动作与物件，不写「他很害怕」等心理标签', layer: '分镜' },
+  { id: 'continuity-card', name: '连续性与资产卡', rule: '固定角色/场景/道具描述与位置朝向，跨镜沿用同一称呼', layer: '分镜' },
+  { id: 'shot-size-ews', name: '大远景/远景', rule: '交代宏观尺度与环境位置关系', layer: '视听' },
+  { id: 'shot-size-fs', name: '全景', rule: '全身与完整环境，确立人物与空间关系', layer: '视听' },
+  { id: 'shot-size-ms', name: '中景', rule: '膝以上，承载动作与互动的主干', layer: '视听' },
+  { id: 'shot-size-cu', name: '近景/特写', rule: '放大表情、材质与决定性的细节重音', layer: '视听' },
+  { id: 'angle-height', name: '机位高度', rule: '平视=平等；仰拍=威压分量；俯拍=交代环境、削弱主体', layer: '视听' },
+  { id: 'composition', name: '构图注意力', rule: '三分法/居中对称/引导线/前后景层次/视线与运动空间牵引视线', layer: '视听' },
+  { id: 'light-source', name: '光源有出处', rule: '主光、辅光、轮廓光；窗、灯、招牌等须有可见来源且跨镜稳定', layer: '视听' },
+  { id: 'color-consistency', name: '色调一致', rule: '全场统一主辅色与色温，避免每镜换色', layer: '视听' },
+  { id: 'camera-motivation', name: '运动要有理由', rule: '推近带向领悟，拉远揭示被藏信息，横移同行，固定给凝视', layer: '视听' },
+  { id: 'zoom-vs-dolly', name: '变焦与位移', rule: '变焦只改取景，物理位移改透视，提示词须写清透视变化', layer: '视听' },
+  { id: 'sound-three', name: '声音三层', rule: '对白、音乐、效果；声音缝合蒙太奇切碎的时间', layer: '视听' },
+  { id: 'sound-bridge', name: '声音先入', rule: '画外声提前引出下一镜，用 J/L-cut 完成转场', layer: '视听' },
+  { id: 'rule-180', name: '180 度轴线', rule: '摄影机留在动作轴线同侧，左右位置与视线稳定；有意越轴需可见调度', layer: '剪辑' },
+  { id: 'rule-30', name: '30 度规则', rule: '相邻同主体机位夹角不小于 30 度，避免跳切', layer: '剪辑' },
+  { id: 'eyeline', name: '视线匹配', rule: '看的人→所看之物→反应，建立空间因果', layer: '剪辑' },
+  { id: 'match-action', name: '动作接动作', rule: '用动作的连贯接点掩盖剪切，保持运动方向', layer: '剪辑' },
+  { id: 'four-coverage', name: '四镜头覆盖', rule: '全景交代、中景进入、近景主体、特写抓细节', layer: '剪辑' },
+  { id: 'murch-six', name: '默奇剪辑六法则', rule: '权重依次为：情感 > 故事 > 节奏 > 眼神 > 2D 轴线 > 3D 空间', layer: '剪辑' },
+  { id: 'montage', name: '蒙太奇关系', rule: '镜头相接产生新意义，节奏由情绪和信息接收量决定', layer: '剪辑' },
+  { id: 'frame-rate', name: '帧率与快门', rule: '24fps + 180°快门（约 1/48s）为电影质感锚点，快门决定拖影与动作干脆度', layer: '视听' },
+  { id: 'prompt-3layer', name: '提示词三层', rule: '内容层（主体+动作+场景+道具）/ 风格层（光影+色调+画风）/ 技术层（景别+运镜+焦段）分开写', layer: 'AI提示词' },
+  { id: 'prompt-order', name: '四要素时序', rule: '主体→场景→动作→镜头，动作按发生顺序逐件写', layer: 'AI提示词' },
+  { id: 'prompt-skeleton', name: '形容词剥离自检', rule: '划掉全部形容词后，名词与动词仍能构成完整画面', layer: 'AI提示词' },
+  { id: 'prompt-single-move', name: '单一运镜指令', rule: '每 10 秒最多 1 个主运镜，禁止「推近同时环绕再拉远」', layer: 'AI提示词' },
+  { id: 'prompt-no-conflict', name: '无冲突指令', rule: '一镜内禁止同时要求「快速旋转」与「静止特写」等互斥目标', layer: 'AI提示词' },
+  { id: 'subject-consistency', name: '主体一致性', rule: '角色卡/场景卡/道具表冻结，同一实体用同一称呼与描述，固定项与可变项分离', layer: 'AI提示词' },
+  { id: 'negative-prompt', name: '负向约束', rule: '明确排除崩坏、文字乱码、多余肢体、主题无关物件', layer: 'AI提示词' },
+  { id: 'change-scope', name: '变化幅度控制', rule: '每镜变化元素控制在 1–2 个，写明幅度、速度、方向', layer: 'AI提示词' },
+]
+
+export const KNOWLEDGE_DIGEST = CORE_CONCEPTS.map(c => `${c.name}：${c.rule}`).join('；')
+
+// 本地可执行的诊断与修复规则：让程序在不调用外接模型时也能按专业知识自检改错
+export interface KnowledgeIssue {
+  shot: number
+  rule: string
+  detail: string
+  fixed: boolean
+}
+
+const EXPLAINING_DIALOGUE = /因为.*所以|这就是|所谓|明白|道理|意义在于|主题是|要懂得|告诉我们|总结一下|记住|一定要|应该学会/
+const JARGON_BRIEF = /焦点|陪衬|母题|构图|景深|景别|光影|纵深|视觉中心|层次清楚|位置明确|清晰可辨|间距清楚|叙事|张力|氛围感|情绪价值/
+const MULTI_ACTION = /^[^\n]*，[^\n]*，[^\n]*，[^\n]*，/
+const WIDE_SIZES: ShotSize[] = ['大远景', '远景', '全景', '中全景']
+const CLOSE_SIZES: ShotSize[] = ['近景', '特写', '大特写']
+
+function tidyText(text: string): string {
+  return text.replace(/[，。；、\s]+$/, '').replace(/，{2,}/g, '，').trim()
+}
+
+function splitClauses(text: string): string[] {
+  return text.split(/[；;]/).map(s => s.trim()).filter(Boolean)
+}
+
+// 用知识库自检并修正分镜：一镜一任务、以画面为先、节奏与光线一致、提示词三层结构化
+export function applyKnowledgeUpgrade(
+  sb: Storyboard,
+  params: GenerateParams,
+  analysis: ThemeAnalysis
+): { storyboard: Storyboard; issues: KnowledgeIssue[] } {
+  const issues: KnowledgeIssue[] = []
+  const shots = sb.shots.map(s => ({ ...s }))
+  if (!shots.length) return { storyboard: sb, issues }
+
+  const core = analysis.coreObject || params.theme.slice(0, 6)
+  const mainTone = sb.globalVisual.colorTone || '统一克制的电影感色调'
+  const mainLight = sb.globalVisual.lighting || '主光方向与影调全片一致'
+
+  shots.forEach((shot, i) => {
+    // 1. 对白：禁止解释主题与说教，改为画面自身承担（以画面为先 + 潜台词）
+    if (shot.dialogue && EXPLAINING_DIALOGUE.test(shot.dialogue)) {
+      issues.push({ shot: i + 1, rule: '以画面为先/潜台词', detail: `第 ${i + 1} 镜对白含解释性说教`, fixed: true })
+      shot.dialogue = ''
+    }
+
+    // 2. 画面简述：可懂的人话，禁止术语与超长堆叠
+    if (JARGON_BRIEF.test(shot.brief) || shot.brief.length > 46) {
+      const cleaned = shot.brief
+        .replace(/焦点|陪衬|母题|景深|景别|纵深|视觉中心|层次清楚|位置明确|清晰可辨|间距清楚|叙事|张力/g, '')
+        .replace(/[，,、]{2,}/g, '，')
+        .replace(/^[，,、\s]+|[，,、\s]+$/g, '')
+      const fallback = `${core}在这一镜里出现可见变化`
+      const next = tidyText(cleaned.length >= 6 ? cleaned.slice(0, 44) : fallback) + '。'
+      issues.push({ shot: i + 1, rule: '分镜四问/只写可见', detail: `第 ${i + 1} 镜简述含术语或过长`, fixed: true })
+      shot.brief = next
+    }
+
+    // 3. 一镜一任务：画面描述超过 4 个逗号分句时，只保留前 2 个核心分句
+    const clauses = splitClauses(shot.description)
+    if (MULTI_ACTION.test(shot.description) || clauses.length > 2) {
+      const trimmed = clauses.slice(0, 2).join('；')
+      if (trimmed.length >= 8) {
+        issues.push({ shot: i + 1, rule: '一镜一任务', detail: `第 ${i + 1} 镜描述承载过多动作节点`, fixed: true })
+        shot.description = trimmed
+      }
+    }
+
+    // 3.5 主题漂移：每镜必须能看见主题核心或已选关键词之一，否则补回可见核心锚点
+    const anchors = Array.from(new Set([core, ...analysis.themeTokens, ...(params.selectedSuggestions || [])]))
+      .filter(t => t && t.length >= 2)
+    if (anchors.length && !anchors.some(a => `${shot.brief}${shot.description}`.includes(a))) {
+      issues.push({ shot: i + 1, rule: '主题锚定', detail: `第 ${i + 1} 镜未出现主题核心或关键词`, fixed: true })
+      shot.description = `${tidyText(shot.description)}；${core}在画面中保持可辨`
+    }
+
+    // 4. 光线一致性：统一主光描述，避免同场每镜换一套光
+    const lightMention = /自然光|侧光|逆光|柔光|硬光|顶光|暖光|冷光|昏暗|明亮|窗光|灯牌/.test(shot.lighting)
+    if (!lightMention || shot.lighting.length > 28) {
+      issues.push({ shot: i + 1, rule: '光源有出处/色调一致', detail: `第 ${i + 1} 镜光线描述失焦`, fixed: true })
+      shot.lighting = mainLight
+    }
+
+    // 5. 节奏：开篇建立空间、收尾回扣主题；景别避免连续三镜雷同
+    if (i === 0 && CLOSE_SIZES.includes(shot.shotSize)) {
+      shot.shotSize = '全景'
+      issues.push({ shot: 1, rule: '四镜头覆盖/定场镜头', detail: '开篇应先用全景建立空间关系', fixed: true })
+    }
+    if (i >= 2 && shots[i - 1].shotSize === shot.shotSize && shots[i - 2].shotSize === shot.shotSize) {
+      const alt = WIDE_SIZES.includes(shot.shotSize) ? '中景' : '全景'
+      shot.shotSize = alt
+      issues.push({ shot: i + 1, rule: '30 度规则/景别递进', detail: `第 ${i + 1} 镜连续三镜景别相同`, fixed: true })
+    }
+    if (i >= 2 && shots[i - 1].cameraMove === shot.cameraMove && shots[i - 2].cameraMove === shot.cameraMove) {
+      shot.cameraMove = '固定机位'
+      issues.push({ shot: i + 1, rule: '运动要有理由', detail: `第 ${i + 1} 镜连续三镜运镜雷同`, fixed: true })
+    }
+
+    // 6. 提示词三层结构化：内容骨架与风格/技术分离，固定项与可变项分明，去除简述与描述重复
+    const briefCore = shot.brief.replace(/。$/, '')
+    const extraClauses = splitClauses(shot.description).filter(c => c && !briefCore.includes(c.slice(0, 10)))
+    const content = `${params.theme}中的${core}；${briefCore}${extraClauses.length ? `；${extraClauses[0]}` : ''}`
+    const style = `${params.style}${params.customStyle ? `·${params.customStyle}` : ''}；${mainTone}；${shot.lighting}`
+    const tech = `${shot.shotSize}；${shot.cameraMove}；${params.aspectRatio}画幅；24fps 电影感`
+    const negative = `避免：${sb.globalVisual.negativePrompt}`
+    shot.prompt = `画面内容：${content}。视觉风格：${style}。镜头技术：${tech}。${negative}`
+    shot.promptSuggestion = `${shot.brief.replace(/。$/, '')}（${shot.shotSize}·${shot.cameraMove}·${shot.lighting}）`
+  })
+
+  return { storyboard: { ...sb, shots }, issues }
+}
