@@ -7,6 +7,7 @@ import {
   speechRepeatsPicture, speechSimilarity, stripDialoguePrefix,
 } from './dialogueCraft'
 import { extractNounPhrases, isConcreteNoun } from './wordClass'
+import { meaninglessHits, UNSUPPORTED_NARRATION } from './meaningfulText'
 
 const TIME_WORD = /(清晨|黎明|午后|黄昏|傍晚|夜里|夜晚|深夜|雨夜|次日|第二天|三天后|多年后|多年以后|春天|夏天|秋天|冬天)/
 const LEAD_SUBJECT =
@@ -53,8 +54,8 @@ function isGrounded(candidate: string, visual: string, nouns: string[]): boolean
   const body = stripDialoguePrefix(candidate)
   if (body.length < 4 || body.length > 30) return false
   if (BAD_SPEECH.test(body) || EMOTION_LABEL.test(body)) return false
-  // 允许复用原文物件名与经改写的短句，禁止整句照念（连续 16 字以上重合或原句直接包含改写句）
-  if (body === visual || visual.includes(body) || speechRepeatsPicture(body, visual, 16)) return false
+  // 允许复用原文物件名与经改写的短句，禁止整句照念（连续 14 字以上重合或原句直接包含改写句）
+  if (body === visual || visual.includes(body) || speechRepeatsPicture(body, visual, 14)) return false
   // 旁白至少锚定原文中的一个具体名词或时间词，杜绝脱离粘贴内容另起话题
   const time = visual.match(TIME_WORD)?.[0]
   return nouns.some(n => body.includes(n)) || Boolean(time && body.includes(time))
@@ -106,18 +107,14 @@ export function composePastedDialogue(scenes: ParsedScene[], enabled: boolean, s
     const curr = rephrase(curClauses[0] || visual)
     const prev = prevClauses.length ? rephrase(prevClauses[prevClauses.length - 1]) : ''
     const time = visual.match(TIME_WORD)?.[0] || ''
-    const obj = nouns[0] || ''
     // 全部由原文分句改写而来，不设「XX 的变化」之类跨题材通用套句
     const frames: string[] = []
     const prevShort = shorten(prev, 12)
     const prevComplete = /(?:了|起来|开|上|进|到|住|下|过|着|停|落|亮|断|散)$/.test(prevShort)
     if (prevComplete && curr && prev !== curr) frames.push(`${prevShort}之后，${shorten(curr, 14)}。`)
-    if (i === 0 && curr) frames.push(`起初，${shorten(curr, 18)}。`)
     if (curr) frames.push(`${time ? `${time}时，` : ''}${shorten(curr, 18)}。`)
-    if (curr) frames.push(`后来，${shorten(curr, 16)}。`)
-    if (curr) frames.push(`直到${shorten(curr, 16)}。`)
-    if (obj && time) frames.push(`${time}的这一处，轮到${obj}了。`)
     if (curr) frames.push(`${rephrase(shorten(curr, 18))}。`)
+    if (prev && curr && prev !== curr) frames.push(`${shorten(rephrase(prev), 12)}之后，${shorten(rephrase(curr), 16)}。`)
 
     const offset = seed + i * 29
     const ordered = frames
@@ -128,6 +125,7 @@ export function composePastedDialogue(scenes: ParsedScene[], enabled: boolean, s
     for (const frame of ordered) {
       const body = frame.replace(/[。！？]$/, '')
       if (!isGrounded(body, visual, nouns)) continue
+      if (meaninglessHits(body).length || UNSUPPORTED_NARRATION.test(body)) continue
       const norm = normalizeSpeech(body)
       if (accepted.some(prevLine =>
         normalizeSpeech(prevLine) === norm || speechSimilarity(prevLine, body) >= 0.45 ||

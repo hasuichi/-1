@@ -5,8 +5,10 @@ import type { GenerateParams, Storyboard, ShotSize } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import { speechSimilarity, stripDialoguePrefix } from './dialogueCraft'
 import { concreteMetrics, concretizeShot, GENERIC_CRAFT, type SpecificityContext } from './dramaticSpecificity'
+import { meaninglessHits, narrationFitsShot, purgeMeaningless } from './meaningfulText'
 import { applyKnowledgeUpgrade } from './filmKnowledge'
 import { composeEditingNote, composeSoundTrack } from './productionDesign'
+import { concreteTexture } from './dramaticSpecificity'
 import { alignDurations } from './durationAlign'
 import { resolveVideoCategory } from './videoCategories'
 import { arcOf } from './storyboardEngine'
@@ -121,6 +123,20 @@ export function diagnoseStoryboard(
       if (metrics.nouns < 2) {
         add('D02', 'P2', '具体度', i + 1, `${tag}具象名词不足两处`, '主体与空间参照不清，无法按图复现', '补本题已有的具体物件与参照位置')
       }
+      const junk = meaninglessHits(`${shot.brief}${shot.description}`)
+      if (junk.length) {
+        add('D03', 'P1', '具体度', i + 1, `${tag}含无意义空转词「${junk[0]}」`, '元叙述与抽象标签占满画面栏，读起来空泛不可拍', '剪除空转分句，只留具体物件与动作')
+      }
+      const body = stripDialoguePrefix(shot.dialogue)
+      if (body && (shot.dialogue.startsWith('旁白') || !sb.meta.hasCharacter)) {
+        const fit = narrationFitsShot(body, {
+          brief: purgeMeaningless(shot.brief) || shot.brief,
+          description: purgeMeaningless(shot.description) || shot.description,
+        })
+        if (!fit.ok) {
+          add('C03', 'P1', '对白可拍性', i + 1, `${tag}旁白${fit.reason}`, '声音与画面脱节，破坏可信度', '按本镜具体物件改写旁白或改为留白')
+        }
+      }
     }
     if (i === 0 && CLOSE_SIZES.includes(shot.shotSize)) {
       add('V01', 'P1', '视觉', i + 1, `${tag}以${shot.shotSize}开场`, '未先交代空间关系即切入细节', '首镜改为全景建立空间')
@@ -218,6 +234,13 @@ function repairResiduals(
   if (preserveSource) return { ...sb, shots }
 
   shots.forEach((shot, i) => {
+    if (ids.has('D03')) {
+      const clean = purgeMeaningless(shot.description)
+      if (clean) shot.description = clean
+      const cleanBrief = purgeMeaningless(shot.brief)
+      if (cleanBrief) shot.brief = `${cleanBrief.replace(/[。；;]+$/, '')}。`
+    }
+    if (ids.has('C03')) shot.dialogue = ''
     if (ids.has('D01') || ids.has('D02')) {
       const ctx: SpecificityContext = {
         theme: `${params.theme} ${(params.selectedSuggestions || []).join(' ')}`,
@@ -287,6 +310,38 @@ export function runScriptDoctor(
     current = candidate
     report = { ...next, rounds: round }
     prevScore = next.score
+  }
+  // 交付前卫生闸门：复诊回退也不得让无意义词与失据旁白回到成稿
+  if (!preserveSource) {
+    const hasCharacter = current.meta.hasCharacter !== false
+    current = {
+      ...current,
+      shots: current.shots.map((shot, i) => {
+        const cleanDesc = purgeMeaningless(shot.description)
+        const desc = cleanDesc || concreteTexture({
+          theme: `${params.theme} ${(params.selectedSuggestions || []).join(' ')}`,
+          core: analysis.coreObject,
+          focus: analysis.coreObject,
+          supporting: analysis.props[i % Math.max(1, analysis.props.length)] || '',
+          setting: analysis.setting,
+          keywords: [...(params.selectedSuggestions || []), ...analysis.props],
+          seed: current.globalVisual.seed + i * 23 + 3,
+          hasCharacter,
+        }, i)
+        const cleanBrief = purgeMeaningless(shot.brief)
+        const brief = cleanBrief || desc.split(/[；;，,]/)[0].slice(0, 40)
+        const body = stripDialoguePrefix(shot.dialogue)
+        const fit = /^旁白/.test(shot.dialogue)
+          ? narrationFitsShot(body, { brief, description: desc })
+          : { ok: !meaninglessHits(body).length, reason: '' }
+        return {
+          ...shot,
+          brief: `${brief.replace(/[。；;]+$/, '')}。`,
+          description: desc,
+          dialogue: shot.dialogue && fit.ok ? shot.dialogue : '',
+        }
+      }),
+    }
   }
   return { storyboard: current, report }
 }

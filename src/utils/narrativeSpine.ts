@@ -1,5 +1,5 @@
 import type { GenerateParams } from '../types'
-import { extractNounPhrases, isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
+import { cleanObjectPhrase, extractNounPhrases, isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
 import { deriveAnchoredKeywords, isElementRelevant, splitKeywords, type KeywordAngle, classifyKeywordAngle } from './suggestions'
 import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematography'
 import { visualSimilarity } from './visualSanity'
@@ -295,11 +295,12 @@ export function keywordUsage(
   term: string,
   focus: string,
   supporting: string,
-  analysis: ThemeAnalysis,
+  _analysis: ThemeAnalysis,
   hasCharacter: boolean,
   index: number,
   verb: string
 ): string {
+  void _analysis
   const angle: KeywordAngle = classifyKeywordAngle(term)
   const salt = index % 3
   // 质感/功能/气质类关键词必须转成「可看见的物证」，并保留关键词语义回声，避免被抽象套话吞掉
@@ -318,17 +319,18 @@ export function keywordUsage(
   if (trait) return trait[1]
   // 季节与时段词是环境氛围，不是可搬动的道具
   if (/^(?:春天|夏天|秋天|冬天|清晨|黄昏|四季|季节|自然)$/.test(term)) {
-    return `${term}的气息落在${focus}与${supporting}之间，枝叶与光影随之显出可见变化`
+    return `${term}的光落在${focus}上，${supporting}边缘留下一道浅影`
   }
   if (angle === 'relation') {
-    return `${focus}与${supporting}的间距和光影随「${term}」收放，变化直接落在画面里`
+    return `${focus}紧挨${supporting}放稳，接触处压出一道浅印`
   }
   if (angle === 'object') {
-    const other = term === focus || focus.includes(term) || term.includes(focus) ? supporting : focus
+    const other = cleanObjectPhrase(term === focus || focus.includes(term) || term.includes(focus) ? supporting : focus).slice(0, 6)
+    const shortSupport = cleanObjectPhrase(supporting).slice(0, 6)
     return [
-      `${term}摆在${other}近旁，二者之间留出可辨的间距`,
-      `${term}与${other}并排停在${supporting}一侧，边线彼此照应`,
-      `${term}上留着一处浅痕，正好与${other}的朝向相对`,
+      `${term}摆在${other}近旁，底边压着一道浅印`,
+      `${term}与${other}并排搁着，${shortSupport}贴在一侧`,
+      `${term}上留着一处浅痕，正好对着${other}的一角`,
     ][salt]
   }
   if (angle === 'action') {
@@ -463,11 +465,11 @@ export function keywordUsage(
     if (/^(草原|泉水|喷泉|幼儿|牧场|工厂|人群|家庭|儿童|河流|海洋|森林|草地|阳光|春天)$/.test(term)) {
       return `${term}在${focus}后方缓缓展开，${supporting}停在近处，前后叠成鲜明的两层`
     }
-    return `${term}的屋脊与墙线在远处展开，${focus}落在近处，前后构成可辨的空间层次`
+    return `${term}一侧的${focus}停在近处，${cleanObjectPhrase(supporting).slice(0, 6)}压在其侧后方`
   }
   return [
-    `${term}前后，${focus}与${analysis.coreObject}的相对位置多了一层对照`,
-    `${term}之后，${focus}与${supporting}之间保持一段可见的距离变化`,
-    `围绕${term}，${focus}与${analysis.coreObject}在${analysis.setting}里重新相互呼应`,
+    `${term}前后，${focus}被挪到${cleanObjectPhrase(supporting).slice(0, 6)}旁，接触处留下一道浅印`,
+    `${term}之后，${focus}压住${cleanObjectPhrase(supporting).slice(0, 6)}的一角，边缘翘起半寸`,
+    `${term}时，${focus}贴着${cleanObjectPhrase(supporting).slice(0, 6)}放稳，底下的影子跟着移开`,
   ][salt]
 }

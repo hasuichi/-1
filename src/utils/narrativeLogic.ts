@@ -15,6 +15,7 @@ import { resolveVideoCategory, type VideoCategoryProfile } from './videoCategori
 import { buildThemeSupplementPool, classifyKeywordAngle, splitKeywords, type KeywordAngle } from './suggestions'
 import { keywordUsage } from './narrativeSpine'
 import { extractNounPhrases, isConcreteNoun } from './wordClass'
+import { purgeMeaningless } from './meaningfulText'
 
 export const NARRATIVE_METHOD = [
   '因果驱动：每个行动都源于上一镜的可见结果，禁止无铺垫跳转或巧合翻盘',
@@ -555,24 +556,26 @@ export function buildNarrativeBlueprint(
       }
     }
 
-    // 只合并紧邻的同一名词，不用「它」替代，避免「放回它旁」「它处于初始状态」等病句
-    const tidy = (text: string) => text
+    // 从源头剥离元叙述与空转词：只合并紧邻同一名词，不用「它」替代，避免「放回它旁」等病句
+    const tidy = (text: string) => purgeMeaningless(text)
       .replace(new RegExp(`${core}与${core}`, 'g'), core)
       .replace(new RegExp(`${core}和${core}`, 'g'), core)
-    const cause = prev
+    const cleanAction = tidy(actionText)
+    const effect = tidy(`${evidence}；${endState}`)
+    const cause = tidy(prev
       ? `承接上一刻：${prev.endState}，因此${goal}`
-      : `起始状态：${setting}，${core}与${support}尚维持旧有秩序，由此${goal}`
+      : `起始状态：${setting}，${core}与${support}尚维持旧有秩序，由此${goal}`)
 
     beats.push({
       index: i,
       func,
       goal: tidy(goal),
       obstacle: tidy(obstacle),
-      action: tidy(actionText),
+      action: cleanAction,
       evidence: tidy(evidence),
       valueShift: tidy(valueShift),
-      cause: tidy(cause),
-      endState: tidy(endState),
+      cause: cause || (prev ? tidy(prev.action) : `${setting}中${core}与${support}并排摆着`),
+      endState: effect || cleanAction,
       focus: core,
       supporting: support === core ? (anchorItems[0] || core) : support,
     })

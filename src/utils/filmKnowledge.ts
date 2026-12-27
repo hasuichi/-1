@@ -5,7 +5,8 @@ import type { ShotSize, Storyboard } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import type { GenerateParams } from '../types'
 import { keywordUsage } from './narrativeSpine'
-import { concreteMetrics, concretizeShot, type SpecificityContext } from './dramaticSpecificity'
+import { concreteMetrics, concreteTexture, concretizeShot, type SpecificityContext } from './dramaticSpecificity'
+import { meaninglessHits, narrationFitsShot, purgeMeaningless, shotObjectAnchors } from './meaningfulText'
 import { composeEditingNote, composeSoundTrack, stabilizeLighting } from './productionDesign'
 import { arcOf } from './storyboardEngine'
 import { classifyKeywordAngle } from './suggestions'
@@ -149,7 +150,8 @@ function extractAnchorNouns(text: string): string[] {
 // 按词性把关键词转成可入画、且不违和的具体句段
 function visibleKeywordClause(term: string, shot: Storyboard['shots'][number], analysis: ThemeAnalysis, hasCharacter: boolean): string {
   void classifyKeywordAngle(term)
-  return keywordUsage(term, analysis.coreObject, shot.description.slice(0, 6), analysis, hasCharacter, Number(shot.no) || 0, '自然落在画面中')
+  const supporting = shotObjectAnchors({ brief: shot.brief, description: shot.description })[0] || analysis.coreObject
+  return keywordUsage(term, analysis.coreObject, supporting, analysis, hasCharacter, Number(shot.no) || 0, '自然落在画面中')
 }
 
 // 清除「把毛衣放回毛衣旁」「它跟前」「一名穿轻便」等自指、代词与截断病句
@@ -212,6 +214,7 @@ function auditDialogueTrack(
   const accepted: string[] = []
   let spoken = 0
   let streak = 0
+  const allowOpeningVoice = !hasCharacter && /纪录片|教程科普|宣传片|短视频|Vlog|广告/.test(sb.meta.videoCategory)
 
   shots.forEach((shot, i) => {
     const raw = (shot.dialogue || '').trim()
@@ -224,16 +227,30 @@ function auditDialogueTrack(
       streak = 0
     }
     if (!body) { reject('留白与停顿', `第 ${i + 1} 镜对白为空壳`); return }
-    if (i === 0 && shots.length >= 3) {
+    if (i === 0 && shots.length >= 3 && !allowOpeningVoice) {
       reject('定场建立/以画面为先', '第 1 镜应先建立空间与动作，不在起幅硬塞人物开口')
       return
     }
     if (spoken >= budget) { reject('留白与停顿', `第 ${i + 1} 镜超出全片开口密度上限，改为静默`); return }
-    if (streak >= 2) { reject('留白与停顿', `第 ${i + 1} 镜连续开口过多，留出停顿`); return }
+    if (streak >= 3) { reject('留白与停顿', `第 ${i + 1} 镜连续开口过多，留出停顿`); return }
     if (!hasCharacter && prefix === '台词') { reject('画外音契约', `第 ${i + 1} 镜无人物却写了台词`); return }
     if (BAD_SPEECH.test(body) || EMOTION_LABEL.test(body)) {
       reject('以画面为先/潜台词', `第 ${i + 1} 镜对白含解释说教或情绪标签`)
       return
+    }
+    if (meaninglessHits(body).length) {
+      reject('执行信息优先', `第 ${i + 1} 镜旁白/台词含无意义空转词`)
+      return
+    }
+    if (prefix === '旁白') {
+      const fit = narrationFitsShot(body, {
+        brief: purgeMeaningless(shot.brief) || shot.brief,
+        description: purgeMeaningless(shot.description) || shot.description,
+      })
+      if (!fit.ok) {
+        reject('旁白只补不可见/画面证据链', `第 ${i + 1} 镜旁白${fit.reason}，改为无词`)
+        return
+      }
     }
     if (speechRepeatsPicture(body, shot.brief) || speechRepeatsPicture(body, shot.description)) {
       reject('旁白只补不可见', `第 ${i + 1} 镜对白照念画面，已改为无词`)
@@ -359,36 +376,28 @@ function backfillDialogue(
 ): KnowledgeIssue[] {
   const issues: KnowledgeIssue[] = []
   if (params.defaultNarration === false || shots.length < 2) return issues
-  const target = Math.max(2, Math.ceil(shots.length * 0.5))
+  const target = Math.max(2, Math.ceil(shots.length * 0.75))
   if (shots.filter(s => s.dialogue).length >= target) return issues
   const category = resolveVideoCategory(sb.meta.videoCategory)
   const hasCharacter = sb.meta.hasCharacter !== false
-  const inputs: DialogueInput[] = []
-  const idxMap: number[] = []
-  shots.forEach((shot, i) => {
-    if (shot.dialogue || i === 0) return
-    idxMap.push(i)
-    inputs.push({
-      arc: arcOf(shots.length === 1 ? 0 : i / (shots.length - 1)),
-      index: i,
-      total: shots.length,
-      hasCharacter,
-      category,
-      params,
-      analysis,
-      brief: shot.brief,
-      description: shot.description,
-      focus: analysis.coreObject,
-      seed: sb.globalVisual.seed,
-    })
-  })
-  if (!inputs.length) return issues
+  const inputs: DialogueInput[] = shots.map((shot, i) => ({
+    arc: arcOf(shots.length === 1 ? 0 : i / (shots.length - 1)),
+    index: i,
+    total: shots.length,
+    hasCharacter,
+    category,
+    params,
+    analysis,
+    brief: shot.brief,
+    description: shot.description,
+    focus: analysis.coreObject,
+    seed: sb.globalVisual.seed,
+  }))
   const lines = composeStoryboardDialogue(inputs, true, shots.map(s => s.dialogue))
-  idxMap.forEach((shotIdx, k) => {
-    if (lines[k]) {
-      shots[shotIdx].dialogue = lines[k]
-      issues.push({ shot: shotIdx + 1, rule: '留白与停顿/台词覆盖', detail: `第 ${shotIdx + 1} 镜补齐台词或旁白`, fixed: true })
-    }
+  shots.forEach((shot, i) => {
+    if (shot.dialogue || !lines[i]) return
+    shot.dialogue = lines[i]
+    issues.push({ shot: i + 1, rule: '留白与停顿/旁白覆盖', detail: `第 ${i + 1} 镜按本镜画面补齐旁白或台词`, fixed: true })
   })
   return issues
 }
@@ -412,6 +421,38 @@ export function applyKnowledgeUpgrade(
   const hasCharacter = sb.meta.hasCharacter !== false
   const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
   const seenBriefs: string[] = []
+
+  // 0. 无意义词汇净化：剪除元叙述与空转分句，先于旁白生成执行，让旁白只锚定画面里的真实物件
+  if (!preserveSource) shots.forEach((shot, i) => {
+    const ctx: SpecificityContext = {
+      theme: `${params.theme} ${selected.join(' ')}`,
+      core,
+      focus: core,
+      supporting: analysis.props[i % Math.max(1, analysis.props.length)] || '',
+      setting: analysis.setting,
+      keywords: [...selected, ...analysis.props],
+      seed: sb.globalVisual.seed + i * 17,
+      hasCharacter,
+    }
+    const cleanDesc = purgeMeaningless(shot.description)
+    const texture = concreteTexture(ctx, i)
+    const needsDetail = !cleanDesc || cleanDesc.length < 10 || concreteMetrics(cleanDesc).nouns < 2
+    const nextDesc = needsDetail
+      ? (cleanDesc ? `${cleanDesc}；${texture}` : texture)
+      : cleanDesc
+    if (nextDesc !== shot.description) {
+      shot.description = nextDesc
+      issues.push({ shot: i + 1, rule: '执行信息优先/清除无意义词', detail: `第 ${i + 1} 镜删去空转词并补足本题具体细节`, fixed: true })
+    }
+    const cleanBrief = purgeMeaningless(shot.brief)
+    const fallbackBrief = splitClauses(shot.description)[0]?.slice(0, 40)
+      || `${core}摆在${analysis.props[i % Math.max(1, analysis.props.length)] || '桌面'}旁`
+    const nextBrief = cleanBrief && cleanBrief.length >= 6 ? cleanBrief : fallbackBrief
+    if (`${tidyText(nextBrief)}。` !== shot.brief) {
+      shot.brief = `${tidyText(nextBrief)}。`
+      issues.push({ shot: i + 1, rule: '执行信息优先/简述净化', detail: `第 ${i + 1} 镜简述删去抽象空转词`, fixed: true })
+    }
+  })
 
   // 1. 对白 / 旁白全片通读自检与必要回填（粘贴剧本模式跳过，保留原文台词与原文衍生）
   if (!preserveSource) {
@@ -547,6 +588,46 @@ export function applyKnowledgeUpgrade(
     shot.description = concretizeShot(shot.description, ctx)
     composeStructuredPrompt(shot, sb, params, core, mainTone)
     issues.push({ shot: i + 1, rule: '执行信息优先/具体物密度', detail: `第 ${i + 1} 镜抽象万能句已换为具体物理细节`, fixed: true })
+  })
+
+  // 9. 交付前终审：关键词落位、取景骨架与具体性替换都可能带回空转词，最后再净化一次并同步提示词
+  const usedClauses = new Set<string>()
+  if (!preserveSource) shots.forEach((shot, i) => {
+    const ctx: SpecificityContext = {
+      theme: `${params.theme} ${selected.join(' ')}`,
+      core,
+      focus: core,
+      supporting: analysis.props[i % Math.max(1, analysis.props.length)] || '',
+      setting: analysis.setting,
+      keywords: [...selected, ...analysis.props],
+      seed: sb.globalVisual.seed + i * 17 + 9,
+      hasCharacter,
+    }
+    const uniqueClauses = purgeMeaningless(shot.description)
+      .split(/[；;，,]/)
+      .map(c => c.trim())
+      .filter(c => c.length >= 6 && !usedClauses.has(c))
+    let finalDesc = Array.from(new Set(uniqueClauses)).join('，')
+    if (!finalDesc && shot.description) {
+      const first = shot.description.split(/[；;]/)[0].trim()
+      finalDesc = purgeMeaningless(first)
+    }
+    const texture = concreteTexture(ctx, i + 11)
+    const nextDesc = !finalDesc || finalDesc.length < 10 || concreteMetrics(finalDesc).nouns < 2 || usedClauses.has(finalDesc)
+      ? (finalDesc && !usedClauses.has(finalDesc) ? `${finalDesc}；${texture}` : texture)
+      : finalDesc
+    splitClauses(nextDesc).forEach(c => usedClauses.add(c))
+    splitClauses(nextDesc).flatMap(c => c.split(/[，,]/)).forEach(c => { if (c.trim().length >= 10) usedClauses.add(c.trim()) })
+    const finalBrief = purgeMeaningless(shot.brief)
+    const nextBrief = finalBrief && finalBrief.length >= 6
+      ? finalBrief
+      : (splitClauses(nextDesc)[0]?.slice(0, 40) || core)
+    if (nextDesc !== shot.description || `${tidyText(nextBrief)}。` !== shot.brief) {
+      shot.description = nextDesc
+      shot.brief = `${tidyText(nextBrief)}。`
+      composeStructuredPrompt(shot, sb, params, core, mainTone)
+      issues.push({ shot: i + 1, rule: '交付前终审/清除无意义词', detail: `第 ${i + 1} 镜移除后补的空转词与取景套话`, fixed: true })
+    }
   })
 
   return { storyboard: { ...sb, shots }, issues }

@@ -5,6 +5,7 @@ import type { GenerateParams } from '../types'
 import type { Arc, ThemeAnalysis } from './cinematography'
 import type { ScriptBeat } from './scriptPlanner'
 import type { VideoCategory, VideoCategoryProfile } from './videoCategories'
+import { meaninglessHits, narrationFitsShot, purgeMeaningless, shotObjectAnchors } from './meaningfulText'
 
 export interface DialogueInput {
   arc: Arc
@@ -106,19 +107,19 @@ export function speechMotifs(line: string): string[] {
 export function dialogueBudget(category: VideoCategory, total: number, hasCharacter: boolean): number {
   if (total <= 0) return 0
   const ratio: Record<VideoCategory, number> = {
-    电影: hasCharacter ? 0.8 : 0.62,
-    剧情短片: hasCharacter ? 0.82 : 0.65,
-    广告: hasCharacter ? 0.8 : 0.68,
-    纪录片: hasCharacter ? 0.78 : 0.7,
-    宣传片: hasCharacter ? 0.78 : 0.65,
-    短视频: hasCharacter ? 0.85 : 0.72,
-    音乐MV: hasCharacter ? 0.55 : 0.45,
-    预告片: hasCharacter ? 0.6 : 0.45,
-    教程科普: hasCharacter ? 0.85 : 0.75,
-    Vlog: hasCharacter ? 0.82 : 0.68,
+    电影: hasCharacter ? 0.82 : 0.75,
+    剧情短片: hasCharacter ? 0.84 : 0.78,
+    广告: hasCharacter ? 0.84 : 0.78,
+    纪录片: hasCharacter ? 0.85 : 0.82,
+    宣传片: hasCharacter ? 0.84 : 0.78,
+    短视频: hasCharacter ? 0.88 : 0.82,
+    音乐MV: hasCharacter ? 0.62 : 0.55,
+    预告片: hasCharacter ? 0.7 : 0.62,
+    教程科普: hasCharacter ? 0.9 : 0.85,
+    Vlog: hasCharacter ? 0.86 : 0.78,
   }
-  const raw = Math.round(total * (ratio[category] ?? 0.68))
-  const min = total >= 4 ? (hasCharacter ? 4 : 3) : total >= 2 ? 1 : 0
+  const raw = Math.round(total * (ratio[category] ?? 0.78))
+  const min = total >= 4 ? (hasCharacter ? 5 : 5) : total >= 2 ? 2 : 0
   return Math.max(min, Math.min(total, raw))
 }
 
@@ -203,112 +204,68 @@ const DIALOGUE_BANK: Record<VoiceKey, Record<Arc, string[]>> = {
   },
 }
 
-// 无人物旁白：只补画面给不出的历史、时间、成因、代价与后果，不描述可见内容
-type NarrationKind =
-  | 'history' | 'time' | 'causeCraft' | 'causeObserve' | 'stakes' | 'aftermath'
-  | 'factCraft' | 'factCook' | 'factObserve' | 'factAd' | 'factLife'
-
-const NARRATION_BANK: Record<NarrationKind, {
-  lines: string[]
-  categories?: VideoCategory[]
-  cue?: RegExp
-}> = {
-  history: {
-    lines: [
-      '这里先前一直没被人动过。',
-      '最早的记录里就有它。',
-      '这法子沿用了很多年。',
-      '在那之前，没人留意过这里。',
-    ],
-    categories: ['电影', '剧情短片', '纪录片', '音乐MV', '预告片', '宣传片'],
+// 旁白不调用通用文学句库：只从当前镜具体物件与可见动作派生「条件、次序、要留意的事实」，
+// 禁止无画面依据的时间跳跃、历史追述与抽象口号；所有候选均须通过 narrationFitsShot 证据链验收。
+const NARRATION_BY_ACTION: Record<'fasten' | 'open' | 'move' | 'wipe' | 'general', Record<VoiceKey, string[]>> = {
+  fasten: {
+    drama: ['{obj}没扣稳，{other}那一侧就一直别着。', '先把{obj}压住，再动{other}。', '{obj}要贴着{other}收拢，不能虚搭着。'],
+    action: ['把{obj}扣死，别让{other}松脱。', '{obj}先压住，{other}才能跟着走。'],
+    commercial: ['{obj}贴着{other}收口，压下去不会翘。', '真正费工夫的是{obj}的这道收边。'],
+    documentary: ['{obj}要贴着{other}压实，不能留缝。', '核{obj}的收口，再看{other}怎么跟着合。'],
+    promo: ['{obj}按这道手续扣稳，{other}才不会松。', '每批都要核{obj}，这道不能省。'],
+    shortvideo: ['先把{obj}压住，再动{other}，顺序别反。', '看{obj}贴紧{other}的这一下。'],
+    explainer: ['先固定{obj}，再调{other}，次序不能倒。', '{obj}没压紧前，先别碰{other}。'],
+    vlog: ['我把{obj}按平，{other}就跟着服帖了。', '先压{obj}，再核一眼{other}。'],
+    mv: ['{obj}压着{other}，没有松开。'],
+    trailer: ['{obj}扣上的一瞬，{other}已经来不及了。'],
   },
-  time: {
-    lines: ['三天后。', '入夜前。', '隔了一季。', '天亮以后。', '同一天，傍晚。'],
-    categories: ['电影', '剧情短片', '纪录片', '预告片', 'Vlog', '短视频', '宣传片'],
+  open: {
+    drama: ['掀开{obj}之前，先看{other}压着什么。', '{obj}翻开以后，{other}底下那一面才有用。'],
+    action: ['掀开{obj}，盯住{other}那边。', '{obj}打开后立刻往{other}方向退。'],
+    commercial: ['摊开{obj}，{other}的做工才看得清。', '翻开{obj}摸一下收边，比看外观准。'],
+    documentary: ['把{obj}翻过来，{other}遮住的那一面才露出来。', '摊平{obj}再看{other}，次序不能颠倒。'],
+    promo: ['展开{obj}核一遍{other}，再往下走。'],
+    shortvideo: ['别跳过这一步，先摊开{obj}看{other}。'],
+    explainer: ['先摊平{obj}，再看{other}压在哪儿。', '{obj}翻开后，{other}的接法才看得明白。'],
+    vlog: ['我摊开{obj}，顺手看了看{other}。'],
+    mv: ['{obj}翻开，{other}仍压在下面。'],
+    trailer: ['等{obj}打开，{other}就藏不住了。'],
   },
-  causeCraft: {
-    lines: [
-      '起初没人留意这处偏差。',
-      '问题出在看不见的那一步。',
-      '这一步之前，顺序一直是反的。',
-    ],
-    categories: ['电影', '剧情短片', '纪录片', '教程科普', '预告片', '宣传片'],
-    cue: /工序|工艺|手工|制作|修|织|缝|木|金属|表|衣|装配|打磨|编织|材料|汤|菜|煮|炒|炖|做法|食材|厨|喝/,
+  move: {
+    drama: ['先把{obj}搁稳，再碰{other}。', '{obj}没归位之前，{other}一直在挡道。', '动{obj}的时候，{other}得跟着让开。'],
+    action: ['{obj}先让开，再从{other}这边过。', '盯住{obj}，别让{other}堵住去路。'],
+    commercial: ['{obj}贴着{other}放稳，拿取才顺手。', '上手挪一次{obj}，就知道{other}配不配合。'],
+    documentary: ['{obj}挪开后，{other}压住的那一块才看清。', '先量{obj}的位置，再对齐{other}。'],
+    promo: ['{obj}摆到位，{other}才跟得上后面的工序。'],
+    shortvideo: ['把{obj}放这边，再看{other}怎么接。', '{obj}移动的方向别弄反。'],
+    explainer: ['{obj}先落到{other}旁边，留出空位再调整。', '移{obj}时看住{other}，两者不能撞上。'],
+    vlog: ['我把{obj}挪到{other}边上，顺手试了一下。'],
+    mv: ['{obj}停在{other}旁边，没有再动。'],
+    trailer: ['{obj}被挪开的那一刻，{other}已经来不及了。'],
   },
-  causeObserve: {
-    lines: [
-      '后来才知道，原因在更早之前。',
-      '起初没人留意这处差异。',
-      '同样的情形，早些时候也出现过。',
-    ],
-    categories: ['电影', '剧情短片', '纪录片', '教程科普', '预告片', '宣传片'],
+  wipe: {
+    drama: ['{obj}蹭过{other}，留下的印子擦不掉。', '先把{obj}擦净，再去碰{other}。'],
+    action: ['擦过{obj}就走，别在{other}边停。'],
+    commercial: ['{obj}擦过之后，{other}表面不留毛屑。', '摸一把{obj}，再看{other}沾不沾手。'],
+    documentary: ['{obj}上的浮尘要顺着纹路清，别蹭到{other}。'],
+    promo: ['{obj}按这个方向清一遍，{other}才不受影响。'],
+    shortvideo: ['顺着{obj}擦，别来回蹭到{other}。'],
+    explainer: ['{obj}要沿一个方向擦，别把灰带到{other}上。'],
+    vlog: ['顺手把{obj}擦了一遍，{other}也一起带过。'],
+    mv: ['{obj}上的痕迹被慢慢抹开。'],
+    trailer: ['{obj}被抹掉的那道印，{other}记得。'],
   },
-  stakes: {
-    lines: [
-      '再晚一点，就补不回来了。',
-      '这一下没有第二次机会。',
-      '余下的选择已经不多。',
-      '退路在这之前就断了。',
-    ],
-    categories: ['电影', '剧情短片', '预告片', '短视频'],
-  },
-  aftermath: {
-    lines: [
-      '此后，这里再没变过。',
-      '从那天起，再没人动过它。',
-    ],
-    categories: ['电影', '剧情短片', '预告片', '音乐MV'],
-  },
-  factCraft: {
-    lines: [
-      '这一工序前后要核三遍。',
-      '材料取自当地。',
-      '同样的做法沿用至今。',
-      '这一步不能省。',
-      '顺序错了，结果就不同。',
-    ],
-    categories: ['纪录片', '教程科普'],
-    cue: /工序|工艺|手工|制作|修|织|缝|木|金属|表|衣|装配|打磨|编织|材料|陶|纸/,
-  },
-  factCook: {
-    lines: [
-      '火候差一点，味道就不同。',
-      '食材下锅前要先备齐。',
-      '这一步不能省。',
-      '顺序错了，口感就不一样。',
-      '水和食材的比例要稳住。',
-    ],
-    categories: ['纪录片', '教程科普', 'Vlog', '短视频'],
-    cue: /汤|菜|饭|面|煮|炒|炖|蒸|烘焙|咖啡|茶|做法|食谱|味道|食材|厨|喝/,
-  },
-  factObserve: {
-    lines: [
-      '记录从这里开始。',
-      '同一处，隔天再看时已经不同。',
-      '这样的变化并非偶然。',
-      '先看它出现的条件。',
-    ],
-    categories: ['纪录片', '教程科普'],
-  },
-  factAd: {
-    lines: [
-      '差别在看不见的地方。',
-      '这一处改过很多次。',
-      '用过之后才分得出。',
-      '同样的东西，做法不同。',
-      '看不见的地方，反而最费工夫。',
-      '手感要上手才知道。',
-      '里层的收边做了两遍。',
-    ],
-    categories: ['广告'],
-  },
-  factLife: {
-    lines: [
-      '这一天比平时起得早。',
-      '这个点来的人不多。',
-      '这一处我特意绕了回来。',
-    ],
-    categories: ['Vlog', '短视频', '宣传片'],
+  general: {
+    drama: ['先看{obj}，{other}还压在旁边。', '{obj}留在这儿，{other}就没法归位。', '{obj}和{other}摆在一起，谁先动都有讲究。', '动{obj}之前，先看清{other}挡在哪儿。'],
+    action: ['盯住{obj}，{other}就在近旁。', '{obj}先稳住，再顾{other}。'],
+    commercial: ['{obj}和{other}挨在一起，收口才服帖。', '上手摸{obj}，比单看{other}更准。', '{obj}经得起反复用，{other}也不会松。'],
+    documentary: ['先看{obj}，再核{other}怎么接上。', '{obj}的这道做法，要连着{other}一起看。', '把{obj}和{other}并排摆，工序就明白了。'],
+    promo: ['{obj}按标准核过，{other}才跟着放行。', '先看{obj}收得稳不稳，再看{other}。'],
+    shortvideo: ['先别划走，看清{obj}怎么贴{other}。', '这一步的重点在{obj}，{other}顺带看一眼。'],
+    explainer: ['这一步只处理{obj}，{other}先别动。', '看{obj}和{other}相接的那一面，别留缝。', '{obj}放稳了，再往下核{other}。'],
+    vlog: ['今天先摸{obj}，再顺手看{other}。', '{obj}比我想的顺手，{other}也跟着省事。'],
+    mv: ['{obj}还在{other}旁边。', '先别动{obj}。'],
+    trailer: ['有人动过{obj}。', '别去碰{other}，先看{obj}。'],
   },
 }
 
@@ -358,11 +315,19 @@ function acceptable(
   if (BAD_SPEECH.test(line) || EMOTION_LABEL.test(line)) return false
   if (/关于|主题|故事|镜头|观众|没有人物|NARRATION|\{[^}]+\}/.test(line)) return false
   if (prefix === '旁白' && !input.hasCharacter && /人物|她|他|双手|脚步|面部|指尖/.test(line)) return false
+  if (meaninglessHits(line).length) return false
+  if (prefix === '旁白') {
+    const evidence = {
+      brief: purgeMeaningless(input.brief) || input.brief,
+      description: purgeMeaningless(input.description) || input.description,
+    }
+    if (!narrationFitsShot(line, evidence).ok) return false
+  }
   if (speechRepeatsPicture(line, input.brief) || speechRepeatsPicture(line, input.description)) return false
   const norm = normalizeSpeech(line)
   if (memory.lines.some(prev =>
     prev === norm ||
-    speechSimilarity(prev, norm) >= (relaxed ? 0.65 : 0.55) ||
+    speechSimilarity(prev, norm) >= (relaxed ? 0.58 : 0.52) ||
     (!relaxed && norm.length >= 5 && prev.length >= 5 && norm.slice(0, 4) === prev.slice(0, 4)) ||
     (!relaxed && norm.length >= 6 && prev.length >= 6 && norm.slice(-4) === prev.slice(-4))
   )) return false
@@ -408,11 +373,12 @@ export function selectSpeakingShots(inputs: DialogueInput[], enabled: boolean): 
   const first = inputs[0]
   const categoryKey = first.params.videoCategory || '电影'
   const budget = dialogueBudget(categoryKey, inputs.length, first.hasCharacter)
-  const maxConsecutive = categoryKey === '音乐MV' || categoryKey === '预告片' ? 1 : 2
-  // 首镜留给定场建立：先让观众看清空间与动作，不在起幅硬塞开口
+  const allowOpeningVoice = !first.hasCharacter && /纪录片|教程科普|宣传片|短视频|Vlog|广告/.test(categoryKey)
+  const maxConsecutive = categoryKey === '音乐MV' || categoryKey === '预告片' ? 2 : 3
+  // 有人物首镜留给定场建立；无人物科普/纪实/广告可由画外音直接点明本镜事实
   const ranked = inputs
     .map((input, i) => ({ i, score: speakPriority(input) }))
-    .filter(x => !(x.i === 0 && inputs.length >= 3))
+    .filter(x => !((x.i === 0 && inputs.length >= 3) && !allowOpeningVoice))
     .sort((a, b) => b.score - a.score)
   for (const { i } of ranked) {
     if (chosen.size >= budget) break
@@ -431,16 +397,61 @@ const GROUNDED_DIALOGUE = [
   '「{obj}递给我。」', '「先从{obj}下手。」', '「{obj}别碰反了。」', '「{obj}压住就行。」',
   '「{obj}再来一遍。」', '「{obj}这一处对了。」', '「{obj}先别合上。」', '「{obj}转过来。」',
 ]
-const GROUNDED_NARRATION = [
-  '轮到{obj}，顺序跟着变了。', '{obj}挡住了下一步。', '这一下落到{obj}上。',
-  '{obj}转过半圈，后面的动作才接得上。', '先看清{obj}，再往后走。', '{obj}的那一面还没露出来。',
-  '再往里一点，{obj}才让开。', '动手之前，{obj}仍停在半途。',
-]
+function shotNarrationContext(input: DialogueInput): {
+  voice: VoiceKey; obj: string; other: string; clean: string
+} {
+  const clean = purgeMeaningless(`${input.description}；${input.brief}`) || `${input.description}；${input.brief}`
+  const anchors = shotObjectAnchors({ brief: input.brief, description: clean })
+  const obj = anchors[0] || ''
+  const other = anchors.find(a => a !== obj) || obj
+  const chase = /(?:追逐|追赶|追杀|逃亡|逃跑)/.test(
+    `${input.params.theme} ${input.params.specificContent || ''} ${input.beat?.action || ''}`
+  )
+  return { voice: voiceOf(input.params.videoCategory || '电影', chase), obj, other, clean }
+}
+
+function actionKindOf(clean: string): 'fasten' | 'open' | 'move' | 'wipe' | 'general' {
+  if (/压|扣|拧|合|收|贴|系|别|锁/.test(clean)) return 'fasten'
+  if (/翻|摊|折|掀|打开|拆开|展开/.test(clean)) return 'open'
+  if (/推|拉|挪|移|放|搁|摆|插|递|提|拎/.test(clean)) return 'move'
+  if (/擦|抹|刮|洗|扫|蹭/.test(clean)) return 'wipe'
+  return 'general'
+}
+
+function fillNarration(template: string, obj: string, other: string): string {
+  return template.replace(/\{obj\}/g, obj).replace(/\{other\}/g, other)
+}
 
 function groundedFallback(input: DialogueInput, prefix: '台词' | '旁白', memory: SpeechMemory, relaxed: boolean): string {
-  const pool = prefix === '台词' ? GROUNDED_DIALOGUE : GROUNDED_NARRATION
-  for (const template of shuffled(pool, input.seed, input.index * 23 + 11)) {
-    const candidate = prefix === '台词' ? `「${fillObject(template.slice(1, -1), input)}」` : fillObject(template, input)
+  if (prefix === '台词') {
+    for (const template of shuffled(GROUNDED_DIALOGUE, input.seed, input.index * 23 + 11)) {
+      const candidate = `「${fillObject(template.slice(1, -1), input)}」`
+      if (acceptable(candidate, prefix, input, memory, input.total, relaxed)) {
+        remember(memory, candidate)
+        return `${prefix}：${candidate}`
+      }
+    }
+    return ''
+  }
+  const { voice, obj, other, clean } = shotNarrationContext(input)
+  if (!obj) return ''
+  const kind = actionKindOf(clean)
+  const distinct = obj !== other
+  const pool = [
+    ...NARRATION_BY_ACTION[kind][voice],
+    ...NARRATION_BY_ACTION.general[voice],
+    distinct
+      ? `先看${obj}，${other}就在旁边。`
+      : `先看清${obj}，别急着往下走。`,
+    distinct
+      ? `${obj}与${other}并排摆着，这一下不能跳过去。`
+      : `${obj}这一处没归位，别急着收手。`,
+    distinct
+      ? `看住${obj}，再顺手核一眼${other}。`
+      : `看住${obj}，这一下要压稳。`,
+  ].filter(t => distinct || !t.includes('{other}'))
+  for (const template of shuffled(Array.from(new Set(pool)), input.seed, input.index * 23 + 11)) {
+    const candidate = fillNarration(template, obj, other)
     if (acceptable(candidate, prefix, input, memory, input.total, relaxed)) {
       remember(memory, candidate)
       return `${prefix}：${candidate}`
@@ -477,35 +488,6 @@ function generateLine(input: DialogueInput, prefix: '台词' | '旁白', memory:
     return groundedFallback(input, prefix, memory, relaxed)
   }
 
-  const categoryKey = input.params.videoCategory || '电影'
-  const topic = `${input.params.theme} ${input.params.specificContent || ''}`
-  const allowedKinds = (Object.keys(NARRATION_BANK) as NarrationKind[]).filter(kind => {
-    const entry = NARRATION_BANK[kind]
-    return (!entry.categories || entry.categories.includes(categoryKey)) &&
-      (!entry.cue || entry.cue.test(topic))
-  })
-  const kindByArc: Record<Arc, NarrationKind[]> = {
-    opening: ['factCraft', 'factCook', 'factObserve', 'factAd', 'factLife', 'history', 'time'],
-    development: ['factCraft', 'factCook', 'factObserve', 'factAd', 'factLife', 'causeCraft', 'causeObserve', 'time'],
-    climax: ['factCraft', 'factCook', 'factObserve', 'factAd', 'factLife', 'stakes', 'causeCraft', 'causeObserve'],
-    ending: ['aftermath', 'time', 'factCraft', 'factCook', 'factObserve', 'factAd', 'factLife'],
-  }
-  const prioritized = [
-    ...kindByArc[input.arc].filter(k => allowedKinds.includes(k)),
-    ...allowedKinds.filter(k => !kindByArc[input.arc].includes(k)),
-  ]
-  // 按题材与阶段优先级逐类打乱，保留「先事实、再补白」的顺序，避免科普/广告开场误用泛化观察句
-  const candidates = prioritized.flatMap((kind, k) =>
-    shuffled(NARRATION_BANK[kind].lines, input.seed, input.index * 19 + k * 31 + 7)
-      .map(line => ({ kind, line }))
-  )
-  for (const { line } of shuffled(candidates, input.seed, input.index * 19 + 7)) {
-    const candidate = line
-    if (acceptable(candidate, prefix, input, memory, input.total, relaxed)) {
-      remember(memory, candidate)
-      return `${prefix}：${candidate}`
-    }
-  }
   return groundedFallback(input, prefix, memory, relaxed)
 }
 

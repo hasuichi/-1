@@ -3,6 +3,8 @@ import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematogr
 import { buildDramaticSpine } from './narrativeSpine'
 import { NARRATIVE_METHOD, buildNarrativeBlueprint } from './narrativeLogic'
 import { isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
+import { concreteTexture } from './dramaticSpecificity'
+import { purgeMeaningless } from './meaningfulText'
 import {
   buildThemeSupplementPool, deriveAnchoredKeywords, isElementRelevant, isNearDuplicate, splitKeywords,
 } from './suggestions'
@@ -855,18 +857,28 @@ function sanitizeSpineBeat(
       .replace(/^[，,、；;\s]+|[，,、；;\s]+$/g, '')
       .trim()
   }
-  const action = cleanText(beat.action) || `${analysis.coreObject}与${beat.supporting}的接触处出现可见变化`
-  const effect = cleanText(beat.effect) || `这一刻的状态变化留下可辨痕迹`
-  const themeBeat = cleanText(beat.themeBeat || '')
+  const texture = concreteTexture({
+    theme: `${params.theme} ${(params.selectedSuggestions || []).join(' ')}`,
+    core: analysis.coreObject,
+    focus: beat.focus,
+    supporting: beat.supporting,
+    setting: analysis.setting,
+    keywords: [...(params.selectedSuggestions || []), ...analysis.props],
+    seed: beat.index * 17 + 3,
+    hasCharacter,
+  }, beat.index)
+  const action = purgeMeaningless(cleanText(beat.action)) || texture
+  const effect = purgeMeaningless(cleanText(beat.effect))
+  const themeBeat = purgeMeaningless(cleanText(beat.themeBeat || ''))
   return {
     ...beat,
     action,
     effect,
     themeBeat,
-    cause: cleanText(beat.cause) || (prev ? `承接上一刻：${prev.effect}` : `${analysis.coreObject}在${analysis.setting}中处于初始状态`),
-    consequence: cleanText(beat.consequence) || `${analysis.coreObject}的状态由此改变`,
-    goal: cleanText(beat.goal),
-    keywordCue: beat.keywordCue ? cleanText(beat.keywordCue) || undefined : undefined,
+    cause: purgeMeaningless(cleanText(beat.cause)) || (prev ? prev.action : `${analysis.setting}中${beat.focus}与${beat.supporting}并排搁着`),
+    consequence: purgeMeaningless(cleanText(beat.consequence)) || action,
+    goal: purgeMeaningless(cleanText(beat.goal)),
+    keywordCue: beat.keywordCue ? purgeMeaningless(cleanText(beat.keywordCue)) || undefined : undefined,
   }
 }
 
@@ -1023,7 +1035,17 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
   // 动作与结果用逗号连成有先后顺序的一句，其余补充另起分句，避免「；」堆砌的机械清单感
   const lead = [parts[0], parts[1]].filter(Boolean).join('，')
   const rest = parts.slice(2).join('；')
-  let description = refineVisualText([lead, rest].filter(Boolean).join('；'), beat.scene)
+  let description = purgeMeaningless(refineVisualText([lead, rest].filter(Boolean).join('；'), beat.scene))
+  if (!description) description = concreteTexture({
+    theme: analysis.themeAnchor,
+    core: focus,
+    focus,
+    supporting,
+    setting: beat.scene || analysis.setting,
+    keywords: analysis.props,
+    seed: beat.index * 19 + 5,
+    hasCharacter,
+  }, beat.index)
   if (hasCharacter && beat.index === 0) {
     const subject = beat.subject
     if (!description.includes(subject)) description = `${subject}；${description}`
