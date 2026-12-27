@@ -4,6 +4,7 @@
 import type { GenerateParams, Storyboard, ShotSize } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import { speechSimilarity, stripDialoguePrefix } from './dialogueCraft'
+import { concreteMetrics, concretizeShot, GENERIC_CRAFT, type SpecificityContext } from './dramaticSpecificity'
 import { applyKnowledgeUpgrade } from './filmKnowledge'
 import { composeEditingNote, composeSoundTrack } from './productionDesign'
 import { alignDurations } from './durationAlign'
@@ -11,7 +12,7 @@ import { resolveVideoCategory } from './videoCategories'
 import { arcOf } from './storyboardEngine'
 
 export type Severity = 'P0' | 'P1' | 'P2'
-export type Dimension = '逻辑' | '叙事' | '视觉' | '节奏' | '声音' | '对白可拍性'
+export type Dimension = '逻辑' | '叙事' | '视觉' | '节奏' | '声音' | '对白可拍性' | '具体度'
 
 export interface DoctorIssue {
   id: string
@@ -42,6 +43,7 @@ export const DOCTOR_DIGEST =
   '剧本医生闭环：评审与修改分离，先按证据定级 P0/P1/P2（P0 阻断交付、P1 显著削弱、P2 局部问题），每镜标注戏剧任务与状态变化；' +
   '按「证据→问题→后果→最小改法→复查标准」出改法卡，只做足够小的改动并改完复查；' +
   '保护已成立的人物关系、主角目标、关键动机、主题锚点与原文台词，不为制造冲突追加狗血反转；' +
+  '具体物密度：删去无法验证的抽象形容词与「可见对照/状态改变」万能句，每镜写出可拍的具体物、动作动词、空间参照与结束状态；' +
   '同问题连续两次无改善即换实现或停手，不无限循环自检；结构合规但叙事平淡视为失败。'
 
 function bigrams(text: string): Set<string> {
@@ -109,6 +111,17 @@ export function diagnoseStoryboard(
     if (LITERARY_OR_META.test(text)) {
       add('C02', 'P0', '对白可拍性', i + 1, `${tag}画面含不可拍抽象句或技术标签`, '摄影机与 AI 生图无法复现', '删去抒情尾句与元叙述，只留可见动作与物件')
     }
+    // 粘贴原文受保护，不按通用具体度标准评判
+    if (!preserveSource) {
+      if (GENERIC_CRAFT.test(shot.description)) {
+        const m = shot.description.match(GENERIC_CRAFT)?.[0] || ''
+        add('D01', 'P1', '具体度', i + 1, `${tag}含抽象万能句「${m}」`, '无具体物与物理结果，读起来像 AI 塑料句', '换成由主题与道具派生的具体动作、接触点与结束状态')
+      }
+      const metrics = concreteMetrics(shot.description)
+      if (metrics.nouns < 2) {
+        add('D02', 'P2', '具体度', i + 1, `${tag}具象名词不足两处`, '主体与空间参照不清，无法按图复现', '补本题已有的具体物件与参照位置')
+      }
+    }
     if (i === 0 && CLOSE_SIZES.includes(shot.shotSize)) {
       add('V01', 'P1', '视觉', i + 1, `${tag}以${shot.shotSize}开场`, '未先交代空间关系即切入细节', '首镜改为全景建立空间')
     }
@@ -161,10 +174,11 @@ export function diagnoseStoryboard(
   }
 
   const dims: Record<Dimension, number> = {
-    逻辑: 10, 叙事: 10, 视觉: 10, 节奏: 10, 声音: 10, 对白可拍性: 10,
+    逻辑: 10, 叙事: 10, 视觉: 10, 节奏: 10, 声音: 10, 对白可拍性: 10, 具体度: 10,
   }
   issues.forEach(issue => { dims[issue.dimension] = Math.max(0, dims[issue.dimension] - WEIGHT[issue.severity]) })
-  const score = Math.round(Object.values(dims).reduce((a, b) => a + b, 0) / 6 * 10) / 10
+  const dimensionCount = Object.keys(dims).length
+  const score = Math.round(Object.values(dims).reduce((a, b) => a + b, 0) / dimensionCount * 10) / 10
   return { score, dimensions: dims, issues, protectedAssets: protectedAssetsOf(params, preserveSource), rounds: 0 }
 }
 
@@ -173,6 +187,7 @@ function repairResiduals(
   sb: Storyboard,
   report: DoctorReport,
   params: GenerateParams,
+  analysis: ThemeAnalysis,
   preserveSource: boolean
 ): Storyboard {
   const shots = sb.shots.map(s => ({ ...s }))
@@ -203,6 +218,19 @@ function repairResiduals(
   if (preserveSource) return { ...sb, shots }
 
   shots.forEach((shot, i) => {
+    if (ids.has('D01') || ids.has('D02')) {
+      const ctx: SpecificityContext = {
+        theme: `${params.theme} ${(params.selectedSuggestions || []).join(' ')}`,
+        core: analysis.coreObject,
+        focus: analysis.coreObject,
+        supporting: analysis.props[i % Math.max(1, analysis.props.length)] || '',
+        setting: analysis.setting,
+        keywords: [...(params.selectedSuggestions || []), ...analysis.props],
+        seed: sb.globalVisual.seed + i * 17,
+        hasCharacter: sb.meta.hasCharacter !== false,
+      }
+      shot.description = concretizeShot(shot.description, ctx)
+    }
     if (ids.has('L02') || ids.has('E01')) {
       const prev = i > 0 ? shots[i - 1] : undefined
       const next = i < shots.length - 1 ? shots[i + 1] : undefined
@@ -252,7 +280,7 @@ export function runScriptDoctor(
     const actionable = report.issues.filter(i => i.severity === 'P0' || i.severity === 'P1' || i.id === 'R01')
     if (!actionable.length) break
     const upgraded = applyKnowledgeUpgrade(current, params, analysis, preserveSource)
-    const candidate = repairResiduals(upgraded.storyboard, report, params, preserveSource)
+    const candidate = repairResiduals(upgraded.storyboard, report, params, analysis, preserveSource)
     const next = diagnoseStoryboard(candidate, params, preserveSource)
     // 停手条件：复诊未提升即回退本次改动，绝不越修越坏
     if (next.score <= prevScore) break

@@ -5,6 +5,7 @@ import type { ShotSize, Storyboard } from '../types'
 import type { ThemeAnalysis } from './cinematography'
 import type { GenerateParams } from '../types'
 import { keywordUsage } from './narrativeSpine'
+import { concreteMetrics, concretizeShot, type SpecificityContext } from './dramaticSpecificity'
 import { composeEditingNote, composeSoundTrack, stabilizeLighting } from './productionDesign'
 import { arcOf } from './storyboardEngine'
 import { classifyKeywordAngle } from './suggestions'
@@ -480,6 +481,24 @@ export function applyKnowledgeUpgrade(
     const shortClause = clause.split(/[，,]/)[0].trim()
     shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${shortClause.length <= 24 ? shortClause : `${core}在画面中清楚可见`}。`
     composeStructuredPrompt(shot, sb, params, core, mainTone)
+  })
+
+  // 8. 场景具体性收尾：放在关键词落位之后，连后补的关键词句一并裁去抽象尾巴
+  if (!preserveSource) shots.forEach((shot, i) => {
+    if (concreteMetrics(shot.description).generic === 0) return
+    const ctx: SpecificityContext = {
+      theme: `${params.theme} ${selected.join(' ')}`,
+      core,
+      focus: core,
+      supporting: analysis.props[i % Math.max(1, analysis.props.length)] || '',
+      setting: analysis.setting,
+      keywords: [...selected, ...analysis.props],
+      seed: sb.globalVisual.seed + i * 17,
+      hasCharacter,
+    }
+    shot.description = concretizeShot(shot.description, ctx)
+    composeStructuredPrompt(shot, sb, params, core, mainTone)
+    issues.push({ shot: i + 1, rule: '执行信息优先/具体物密度', detail: `第 ${i + 1} 镜抽象万能句已换为具体物理细节`, fixed: true })
   })
 
   return { storyboard: { ...sb, shots }, issues }

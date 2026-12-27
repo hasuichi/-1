@@ -941,7 +941,7 @@ function neutralFrame(shotSize: ShotSize, beat: ScriptBeat): string {
 function refineVisualText(text: string, setting: string): string {
   let out = text
     .replace(/在前景或中景|或中景|或前景/g, '位于前景')
-    .replace(/起点|端倪|线索/g, '痕迹')
+    .replace(/起点|端倪|线索/g, '动作落点')
   if (setting && setting.length >= 6) {
     const first = out.indexOf(setting)
     if (first >= 0) {
@@ -973,8 +973,8 @@ function refineVisualText(text: string, setting: string): string {
     .replace(/画面收束于([^；，。]+)/g, '$1')
     .replace(/表面纹理、边缘与形状清晰呈现/g, '边缘的细纹在光里慢慢显出来')
     .replace(/围绕位置变化的动作在[^；。]*继续/g, '旁边的一点微小变动仍在延续')
-    .replace(/保持原位，边缘与相邻物件的间距清晰可辨/g, '静静停在原处，与相邻物件隔着一线距离')
-    .replace(/前后位置关系分明|空间层次分明/g, '一前一后各自安稳')
+    .replace(/保持原位，边缘与相邻物件的间距清晰可辨/g, '停在原处，底边压着一道浅印')
+    .replace(/前后位置关系分明|空间层次分明/g, '一前一后各有明确落点')
     .replace(/位于前景/g, '靠近眼前')
     .replace(/；；+/g, '；')
     .replace(/此处此处/g, '此处')
