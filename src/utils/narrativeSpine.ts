@@ -316,13 +316,17 @@ export function keywordUsage(
   ]
   const trait = SENSORY_TRAIT.find(([re]) => re.test(term))
   if (trait) return trait[1]
+  // 季节与时段词是环境氛围，不是可搬动的道具
+  if (/^(?:春天|夏天|秋天|冬天|清晨|黄昏|四季|季节|自然)$/.test(term)) {
+    return `${term}的气息落在${focus}与${supporting}之间，枝叶与光影随之显出可见变化`
+  }
   if (angle === 'relation') {
     return `${focus}与${supporting}的间距和光影随「${term}」收放，变化直接落在画面里`
   }
   if (angle === 'object') {
     const other = term === focus || focus.includes(term) || term.includes(focus) ? supporting : focus
     return [
-      `${term}被轻轻移到${other}能映到的位置`,
+      `${term}摆在${other}近旁，二者之间留出可辨的间距`,
       `${term}与${other}并排停在${supporting}一侧，边线彼此照应`,
       `${term}上留着一处浅痕，正好与${other}的朝向相对`,
     ][salt]
@@ -448,7 +452,12 @@ export function keywordUsage(
     if (/味道|香气|口感|美味/.test(term)) {
       return `${focus}切开的缝隙里漫出一点热气，酱汁沿着边缘慢慢渗出`
     }
-    return `一页旧笔记上写着关于「${display}」的几行字，纸页压在${focus}一侧，边角被风掀起`
+    return [
+      `一页旧笔记上写着关于「${display}」的几行字，纸页压在${focus}一侧，边角被风掀起`,
+      `柜台上的旧展签印着「${display}」，与${focus}隔着一段安静距离`,
+      `墙边小告示里留着「${display}」的字样，${focus}停在下方，纸面被斜光扫过`,
+      `收音机里正播到「${display}」这一句，${focus}停在同一处光影里没有动`,
+    ][salt]
   }
   if (angle === 'scene') {
     if (/^(草原|泉水|喷泉|幼儿|牧场|工厂|人群|家庭|儿童|河流|海洋|森林|草地|阳光|春天)$/.test(term)) {

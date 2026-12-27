@@ -79,13 +79,11 @@ function pickFunction(ratio: number, count: number): StoryFunction {
     if (ratio < 0.82) return 'crisis'
     return 'resolve'
   }
-  if (ratio < 0.13) return 'establish'
-  if (ratio < 0.28) return 'inciting'
-  if (ratio < 0.44) return 'attempt'
-  if (ratio < 0.6) return 'reveal'
-  if (ratio < 0.75) return 'escalate'
-  if (ratio < 0.9) return 'crisis'
-  return 'resolve'
+  // 固定叙事阶梯：保证相邻镜功能不重复，避免连续两镜写同一动作
+  const ladder: StoryFunction[] = count >= 8
+    ? ['establish', 'inciting', 'attempt', 'reveal', 'escalate', 'attempt', 'crisis', 'resolve']
+    : ['establish', 'inciting', 'attempt', 'reveal', 'escalate', 'crisis', 'resolve']
+  return ladder[Math.min(ladder.length - 1, Math.floor(ratio * count))]
 }
 
 function detectEngine(params: GenerateParams, category: VideoCategoryProfile): NarrativeBlueprint['engine'] {
@@ -105,17 +103,37 @@ const GENRE_NOISE = /广告|宣传|推广|推荐|短片|宣传片|视频|文案|
 const LEADING_VERB = /^(?:修复|修好|制作|追逐|弹|喝|穿戴|拍摄|展示|体验|保护|整理|建造|寻找|守护|烹饪|品尝|冲泡|饮用|抚|挪|放|打开|合上)/
 const ABSTRACT_CORE = /^(?:生机|活力|意义|精神|骄傲|自豪|情感|氛围|节奏|张力|关系|变化|状态|过程|品质|价值|力量|生命)$/
 const SETTING_NOISE = /日间|夜间|白天|夜晚|清晨|黄昏|围绕|实体空间|场景|之中|里|中|的|和|与/
+// 由核心主语与类型推导可拍摄的具体地点，杜绝「与X相关的真实使用场景」这类元叙述
+function concreteSetting(core: string, engine: NarrativeBlueprint['engine']): { setting: string; props: string[] } {
+  if (/毛衣|针织|衣|服|织物|布料|围巾/.test(core)) return { setting: '室内试衣镜前', props: ['试衣镜', '衣架', '木凳', '袖口'] }
+  if (/怀表|钟表|手表|表|齿轮|指针/.test(core)) return { setting: '钟表铺的工作台', props: ['台灯', '镊子', '放大镜', '工作台'] }
+  if (/自然|草木|春天|森林|山|草原|花|树|叶/.test(core)) return { setting: '清晨的林间空地', props: ['枝叶', '露水', '石块', '泥土'] }
+  if (/茶|水|咖啡|杯|壶|汤|茶具/.test(core)) return { setting: '临窗的桌面', props: ['茶杯', '茶壶', '窗台', '杯托'] }
+  if (/车|街道|城市|雨夜|路/.test(core)) return { setting: '夜色中的街口', props: ['路灯', '积水', '车窗', '护栏'] }
+  if (/书|笔记|纸|信|画/.test(core)) return { setting: '安静的书桌前', props: ['台灯', '书页', '钢笔', '木椅'] }
+  if (/食物|菜|餐|面|米|锅/.test(core)) return { setting: '厨房的操作台', props: ['瓷盘', '木勺', '灶台', '锅盖'] }
+  if (/机器|零件|工具|修理/.test(core)) return { setting: '作坊的工作台', props: ['扳手', '零件', '台灯', '铁钳'] }
+  return engine === '广告'
+    ? { setting: '室内使用现场', props: ['桌面', '台灯', '木椅'] }
+    : engine === '纪实'
+      ? { setting: '户外实地', props: ['石块', '树叶', '木栏'] }
+      : { setting: '旧屋的桌旁', props: ['木椅', '台灯', '旧箱'] }
+}
 
 // 从主题第一语义重心提取核心主语：「自然的生机勃勃…」→「自然」，「毛衣广告」→「毛衣」
 function themeHeadNoun(theme: string): string {
-  const head = clean(theme, '').split(/[和及与、，,；;。\s]/)[0] || ''
-  const beforeDe = head.split('的')[0].trim()
-  const stripped = (beforeDe.length >= 2 ? beforeDe : head)
+  const strip = (raw: string) => raw
     .replace(GENRE_NOISE, '')
     .replace(LEADING_VERB, '')
+    .replace(/(?:追逐|修复|制作|体验|展示|守护|寻找|建造|整理|拍摄|品尝|饮用)$/, '')
     .replace(/^(?:一只|一个|一件|一场|一双|一杯|一把|那|这)+/, '')
+    .replace(/[里中上前后]$/, '')
     .trim()
-  return stripped.length >= 2 && stripped.length <= 6 && !ABSTRACT_CORE.test(stripped) ? stripped : ''
+  const parts = clean(theme, '').split(/[和及与、，,；;。\s的]+/).map(strip)
+    .filter(p => p.length >= 2 && p.length <= 8 && !ABSTRACT_CORE.test(p))
+  const nouns = [...parts, ...extractNounPhrases(theme).map(strip)]
+    .filter(p => p.length >= 2 && p.length <= 8 && !ABSTRACT_CORE.test(p))
+  return nouns.find(p => isConcreteNoun(p)) || parts[0] || ''
 }
 
 function meaningfulNoun(raw: string): string {
@@ -147,30 +165,35 @@ function resolveStoryAnchors(
     ...objectKeywords,
     ...analysis.props,
   ].map(meaningfulNoun).filter(Boolean)
-  const core = themeHeadNoun(params.theme) || candidates[0] || meaningfulNoun(params.theme) || clean(analysis.coreObject, params.theme.slice(0, 6))
+  const head = themeHeadNoun(params.theme)
+  const core = (head && !LEADING_VERB.test(head) && !ABSTRACT_CORE.test(head) ? head : '')
+    || candidates.find(item => isConcreteNoun(item))
+    || concreteSetting('', engine).props[0]
+  const scene = concreteSetting(core, engine)
   const objectKeywordsClean = objectKeywords.map(meaningfulNoun).filter(Boolean)
   const anchorItems = Array.from(new Set([
+    ...objectKeywordsClean,
     ...extractNounPhrases(specific).map(meaningfulNoun),
+    ...scene.props,
     ...analysis.props.map(meaningfulNoun),
     ...buildThemeSupplementPool(params.theme, analysis, hasCharacter).map(meaningfulNoun),
     ...candidates.filter(item => item !== core),
-    ...objectKeywordsClean,
   ])).filter(item => item !== core && !SETTING_NOISE.test(item) && !GENRE_NOISE.test(item) &&
+    !item.includes(core) && !core.includes(item) &&
     !/相$|真实使用|具体空间|相关$|场景$|使用场/.test(item))
 
   const rawAction = clean(analysis.coreAction, '')
-  const genericAction = /位置变化|发生变化|出现|移动|呈现|推进|展开|持续/.test(rawAction)
-  const themeVerb = `${params.theme} ${specific}`.match(/(修复|追逐|制作|烹饪|冲泡|品尝|饮用|喝|弹|抚|穿戴|守护|寻找|建造|整理|拯救|告别|重逢|选择|证明|展示|体验)/)?.[1] || ''
+  const genericAction = /位置变化|发生变化|出现|移动|呈现|推进|展开|持续|勃勃/.test(rawAction)
+  const themeVerb = `${params.theme} ${specific}`.match(/(修复|追逐|制作|烹饪|冲泡|品尝|饮用|喝|弹|抚|穿戴|守护|寻找|建造|整理|拯救|告别|重逢|选择|证明|展示|体验|生长)/)?.[1] || ''
   const action = !genericAction && rawAction.length >= 2 && rawAction.length <= 10
     ? rawAction
     : themeVerb || (engine === '广告' ? '被真实体验并证明可靠' : engine === '纪实' ? '被观察并厘清真相' : '在阻力中完成改变')
 
   const rawSetting = clean(analysis.setting, '')
-  const setting = rawSetting.length >= 3 && rawSetting.length <= 10 && !rawSetting.includes(params.theme) && !SETTING_NOISE.test(rawSetting)
+  const setting = rawSetting.length >= 3 && rawSetting.length <= 10 && !rawSetting.includes(params.theme) &&
+    !/围绕|实体空间|真实使用|具体空间|日间|夜间|白天|夜晚|相关/.test(rawSetting)
     ? rawSetting
-    : engine === '广告' ? `与${core}相关的真实使用场景`
-      : engine === '纪实' ? `与${core}相关的真实环境`
-        : `围绕${core}的具体空间`
+    : scene.setting
   return { core, action, setting, anchorItems }
 }
 
@@ -213,13 +236,10 @@ function assignKeywordSlots(
     if (!setupBeat || !payoffBeat) return
     setupBeat.keywordUse = setupBeat.keywordUse
       ? `${setupBeat.keywordUse}；${cueText}`
-      : `作为日常细节先行铺垫：${cueText}`
+      : cueText
     payoffBeat.keywordUse = payoffBeat.keywordUse
       ? `${payoffBeat.keywordUse}；${cueText}`
-      : `在关键节点发挥叙事作用：${cueText}`
-    // 关键词必须进入叙事主干（目标与证据），而非仅作为画面边角注释
-    if (!setupBeat.goal.includes(term)) setupBeat.goal = `${setupBeat.goal}；围绕「${term}」建立第一处可见线索`
-    if (!payoffBeat.evidence.includes(term)) payoffBeat.evidence = `${payoffBeat.evidence}；「${term}」在此刻兑现为可见物证`
+      : cueText
     pairs.push({ setup: `第 ${setupIdx + 1} 镜铺垫「${term}」`, payoff: `第 ${payoffIdx + 1} 镜以行动回收「${term}」` })
   })
   return pairs
@@ -239,6 +259,7 @@ export function buildNarrativeBlueprint(
   const hasCharacter = params.hasCharacter !== false
   const { core, action, setting, anchorItems } = resolveStoryAnchors(params, analysis, selected, engine)
   const specific = clean(params.specificContent || analysis.specificContent, '')
+  const chase = /(?:追逐|追赶|追杀|逃亡|逃跑)/.test(`${params.theme} ${specific}`)
   const actor = hasCharacter ? '人物' : core
   const prop = (i: number) => anchorItems[i % Math.max(1, anchorItems.length)] || core
 
@@ -264,11 +285,17 @@ export function buildNarrativeBlueprint(
       : `${actor}能否在代价升高之前，以正确的方式完成${action}？`
 
   const beats: LogicalBeat[] = []
+  const funcSeen: Partial<Record<StoryFunction, number>> = {}
   for (let i = 0; i < count; i++) {
     const ratio = count === 1 ? 0.9 : i / (count - 1)
     const func = pickFunction(ratio, count)
-    const support = prop(i)
+    const repeat = funcSeen[func] || 0
+    funcSeen[func] = repeat + 1
     const prev = i > 0 ? beats[i - 1] : undefined
+    let support = prop(i)
+    if (anchorItems.length > 1 && (support === prev?.supporting || support === core)) {
+      support = anchorItems[(anchorItems.indexOf(support) + 1) % anchorItems.length]
+    }
 
     let goal = ''
     let obstacle = ''
@@ -277,7 +304,69 @@ export function buildNarrativeBlueprint(
     let valueShift = ''
     let endState = ''
 
-    if (engine === '广告') {
+    if (chase && engine === '剧情') {
+      // 追逐/逃亡题材：核心是人物在空间中的行动与距离变化，绝不把城市或场景当作可搬动对象
+      switch (func) {
+        case 'establish':
+          goal = `${actor}在${setting}中尚未察觉追逼，先交代去路与退路`
+          obstacle = `环境本身限制了可供转向的通道`
+          actionText = `${setting}，${actor}在${support}旁正要起步，前方的去路还可通行，身后尚无动静`
+          evidence = `通道与${support}的位置先被看清，为后面的转向留下依据`
+          valueShift = '从平静动身 → 去路出现变数'
+          endState = `起点与可走的道路已经建立`
+          break
+        case 'inciting':
+          goal = `让追逼成为无法回避的现实，迫使${actor}立即改变路线`
+          obstacle = `迟疑一步就会被逼入死角`
+          actionText = `身后出现紧逼的动静，${actor}被迫改变方向，${support}被带得晃动`
+          evidence = `距离骤然收窄，身后的动静已不可当作偶然`
+          valueShift = '从从容动身 → 被迫奔逃'
+          endState = `${actor}被推入追逐，退路开始收窄`
+          break
+        case 'attempt':
+          goal = `${actor}借熟悉的路线甩开追逼，先求脱身`
+          obstacle = `${setting}的通道与${support}的位置不接受这种直接跑法`
+          actionText = repeat
+            ? `${actor}换用更短的路线折返，${support}的反馈让奔逃方向再次改变`
+            : `${actor}沿${setting}加速摆脱，${support}挡在去路上，只能贴身绕开`
+          evidence = `被逼改道时留下的痕迹说明正面硬闯行不通`
+          valueShift = '从直线摆脱 → 承认必须借环境周旋'
+          endState = `第一次脱身未成，距离仍在收紧`
+          break
+        case 'reveal':
+          goal = `看见此前忽略的通道，重新判断可行的脱身方向`
+          obstacle = `新线索出现得太晚，选择余地已经不多`
+          actionText = `贴近${support}时露出一条先前忽略的岔路，决定了下一步的去向`
+          evidence = `这条岔路与开篇交代的通道连成同一张路线`
+          valueShift = '从盲目奔逃 → 有了明确的转向依据'
+          endState = `${actor}获得改变策略所需的关键信息`
+          break
+        case 'escalate':
+          goal = `在距离继续收窄时保住去路，避免被逼进死胡同`
+          obstacle = `时间与空间同时压缩，${support}已无法再提供掩护`
+          actionText = `身后距离继续收窄，${actor}与${support}之间只剩一线空隙，退路被封住`
+          evidence = `前一轮改道留下的痕迹此刻限制了可用路线`
+          valueShift = '从尚有回旋 → 必须做出取舍'
+          endState = `局面被推到必须决断的关口`
+          break
+        case 'crisis':
+          goal = `在两条都不轻松的路线之间作出选择，用行动承担后果`
+          obstacle = `保全去路与守住${support}难以两全`
+          actionText = `${actor}在岔口做出取舍，借${support}完成决定性的一步`
+          evidence = `此前铺垫的通道或物件在此刻发挥作用，不靠解释收场`
+          valueShift = '从犹豫两难 → 以选择定下结果'
+          endState = `选择造成不可撤回的位移，代价落地`
+          break
+        default:
+          goal = `让追逐的结果落在${actor}可见的状态上`
+          obstacle = `结尾不能凭空和解，必须带着前一步的代价`
+          actionText = `${setting}恢复平静，${actor}在${support}一侧停住，奔跑的后果留在可见的状态里`
+          evidence = `开篇的去路与此刻的停驻前后可对照`
+          valueShift = '从紧逼奔逃 → 带着代价的新平衡'
+          endState = `追逐在此闭合，余味落在画面里`
+          break
+      }
+    } else if (engine === '广告') {
       switch (func) {
         case 'establish':
           goal = `先让观众认出「${specific || params.theme}」里那个尚未被解决的具体不便`
@@ -298,7 +387,9 @@ export function buildNarrativeBlueprint(
         case 'attempt':
           goal = `用一次具体使用动作展示${core}的核心功能`
           obstacle = `单一角度不足以证明稳定表现`
-          actionText = `${actor}按真实方式使用${core}，${support}随之出现可见回应`
+          actionText = repeat
+            ? `${actor}换一个角度使用${core}，${support}的反应与第一次相互印证`
+            : `${actor}按真实方式使用${core}，${support}随之出现可见回应`
           evidence = `接触之后${support}的状态改变，而非口播承诺`
           valueShift = '从摆看 → 可观察的效果'
           endState = `第一次效果成立，但还需要更可靠的证据`
@@ -306,7 +397,7 @@ export function buildNarrativeBlueprint(
         case 'reveal':
           goal = `揭示此前未被注意的关键细节，改变观众对${core}的判断`
           obstacle = `表面相似的产品容易混淆真正差别`
-          actionText = `镜头贴近${core}与${support}的接触处，露出决定体验的细部与做工`
+          actionText = `贴近${core}与${support}的接触处细看，露出决定体验的细部与做工`
           evidence = `细部证据把「看起来差不多」改写为「确实不同」`
           valueShift = '从外观比较 → 内在依据'
           endState = `观众获得了一条无法靠口号替代的实证`
@@ -330,7 +421,7 @@ export function buildNarrativeBlueprint(
         default:
           goal = `让${core}带来的变化落在主题所指的生活结果上`
           obstacle = `结尾不能停在空泛口号，必须留下可见物证`
-          actionText = `${setting}里${core}与${support}归于新的平衡，${action}的结果留在画面中`
+          actionText = `${setting}，${core}与${support}归于新的平衡，${action}的结果留在画面中`
           evidence = `开篇的空缺已被填平，状态前后可对照`
           valueShift = `从待解决 → 回到「${params.theme}」所承诺的确定感`
           endState = `以可见状态回应「${params.theme}」，全片闭合`
@@ -341,7 +432,7 @@ export function buildNarrativeBlueprint(
         case 'establish':
           goal = `建立${setting}中${core}的真实环境，让观众先看见而非先听结论`
           obstacle = `第一眼所见往往只是表象`
-          actionText = `${setting}里的${core}与${support}处于初始状态，一个待解释的细节留在画面边缘`
+          actionText = `${setting}，${core}与${support}处于初始状态，一个待解释的细节留在画面边缘`
           evidence = `该细节此刻只被看见、尚未被解释`
           valueShift = '从空白观察 → 产生具体问题'
           endState = `一个值得追查的疑点被建立起来`
@@ -357,15 +448,17 @@ export function buildNarrativeBlueprint(
         case 'attempt':
           goal = `通过一次实地查验检验初步判断`
           obstacle = `环境限制让关键部分一时无法看清`
-          actionText = `${actor}调整观察位置与距离，让${core}与${support}的关系完整显露`
-          evidence = `取景变化揭示出此前被遮挡的关联`
+          actionText = repeat
+            ? `${actor}贴近${support}再核对一次，${core}与周边条件的对应关系更加明确`
+            : `${actor}调整观察位置与距离，让${core}与${support}的关系完整显露`
+          evidence = `位置调整让此前被遮挡的关联显露出来`
           valueShift = '从推测 → 有方位依据的观察'
           endState = `初步判断被证实或修正，但仍有缺口`
           break
         case 'reveal':
           goal = `呈现改变全局的新证据，让观众重新理解前文`
           obstacle = `新证据与先前印象冲突`
-          actionText = `镜头贴近${core}的关键部位，${support}作为参照显出此前忽略的成因`
+          actionText = `贴近${core}的关键部位细看，${support}作为参照显出此前忽略的成因`
           evidence = `这条证据同时解释了开篇细节与当前状态`
           valueShift = '从表层印象 → 触及真实成因'
           endState = `此前的信息缺口被补齐，判断随之翻转`
@@ -400,8 +493,8 @@ export function buildNarrativeBlueprint(
         case 'establish':
           goal = `${actor}在${setting}中维持${core}的既有秩序，尚未意识到代价`
           obstacle = `一处与${action}相抵触的细微变化已经出现，却容易被忽略`
-          actionText = `${setting}里${core}停在惯常位置，${support}旁留下一处尚无人处理的偏差`
-          evidence = `这处偏差先于任何人表态被镜头清楚看见`
+          actionText = `${setting}，${core}停在惯常位置，${support}旁留下一处尚无人处理的偏差`
+          evidence = `这处偏差先于任何人表态就清楚可见`
           valueShift = '从安稳的日常 → 潜伏的不平衡'
           endState = `常态被建立，同时埋下改变局面的第一处物证`
           break
@@ -416,7 +509,9 @@ export function buildNarrativeBlueprint(
         case 'attempt':
           goal = `${actor}按最熟悉的方式推进${action}，试图快速恢复原状`
           obstacle = `${setting}的条件与${support}的状态不接受这种简单做法`
-          actionText = `${actor}着手处理${core}，动作在中途被具体阻力挡住，只能改换方式`
+          actionText = repeat
+            ? `${actor}改用另一套手法处理${core}，${support}的反馈暴露出更深的阻碍`
+            : `${actor}着手处理${core}，动作在中途被具体阻力挡住，只能改换方式`
           evidence = `受阻的痕迹留在${core}或${support}上，说明此路不通`
           valueShift = '从轻率尝试 → 承认阻力真实存在'
           endState = `第一次办法失败，代价开始显性化`
@@ -432,7 +527,7 @@ export function buildNarrativeBlueprint(
         case 'escalate':
           goal = `${actor}换用更直接的手段推进${action}，同时避免更大的损失`
           obstacle = `时间或空间收紧，${core}的状态已经容不得再次失误`
-          actionText = `${actor}在${setting}中加速动作，${core}与${support}的关系逼近临界点`
+          actionText = `${actor}在${setting}加速动作，${core}与${support}的关系逼近临界点`
           evidence = `前一轮留下的痕迹此刻限制了可用的选择`
           valueShift = '从有余地 → 必须承担代价'
           endState = `局面被推到必须做决定的关口`
@@ -456,15 +551,13 @@ export function buildNarrativeBlueprint(
       }
     }
 
+    // 只合并紧邻的同一名词，不用「它」替代，避免「放回它旁」「它处于初始状态」等病句
     const tidy = (text: string) => text
       .replace(new RegExp(`${core}与${core}`, 'g'), core)
       .replace(new RegExp(`${core}和${core}`, 'g'), core)
     const cause = prev
       ? `承接上一刻：${prev.endState}，因此${goal}`
-      : `起始状态：${setting}中${core}与${support}尚维持旧有秩序，由此${goal}`
-    if (specific && (func === 'establish' || func === 'inciting')) {
-      actionText = `${actionText}；须落实具体内容：${specific}`
-    }
+      : `起始状态：${setting}，${core}与${support}尚维持旧有秩序，由此${goal}`
 
     beats.push({
       index: i,
@@ -517,7 +610,7 @@ export function normalizeThemeAnalysis(
   const sanitizeList = (list: string[]) => Array.from(new Set(list
     .map(item => item.replace(/^(?:绕|沿着|围绕|在|从|把|被|向)+/, '').replace(LEADING_VERB, '').trim())
     .filter(item => item.length >= 2 && item.length <= 8 && !/^(?:绕|日间|夜间|白天|夜晚)/.test(item) && !GENRE_NOISE.test(item))
-    .filter(item => item !== analysis.coreObject)))
+    .filter(item => item !== core && item !== analysis.coreObject)))
   const props = sanitizeList(analysis.props)
   const specificItems = sanitizeList(analysis.specificItems)
   if (!coreNoisy && !actionGeneric && !settingNoisy && props.length === analysis.props.length && specificItems.length === analysis.specificItems.length) {
@@ -529,6 +622,9 @@ export function normalizeThemeAnalysis(
     coreAction: actionGeneric ? action : analysis.coreAction,
     setting: settingNoisy ? setting : analysis.setting,
     specificItems,
+    detail: coreNoisy && analysis.detail.includes(analysis.coreObject)
+      ? analysis.detail.replace(new RegExp(analysis.coreObject, 'g'), core)
+      : analysis.detail,
     themeTokens: coreNoisy && !analysis.themeTokens.includes(core)
       ? [core, ...analysis.themeTokens.filter(t => t !== analysis.coreObject)]
       : analysis.themeTokens,

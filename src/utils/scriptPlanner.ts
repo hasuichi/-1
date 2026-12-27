@@ -773,8 +773,8 @@ function validateScriptPlan(
     if (SCRIPT_FORBIDDEN.test(`${next.action}${next.effect}${next.themeBeat}`) ||
         (!hasCharacter && PERSON_TRACE_PATTERN.test(`${next.action}${next.effect}${next.themeBeat}`)) ||
         (!next.spineDriven && !next.cause.includes(next.focus))) {
-      // 文本不合规或因果断裂时，按该镜状态整镜重写，而不是局部拼接
-      next = regenerateBeat(next, analysis, params, i > 0 ? beats[i - 1] : undefined, next.variant + 1)
+      // 文本不合规或因果断裂时：叙事蓝图镜仅净化术语，旧模板镜才整镜重写
+      next = repairBeat(next, analysis, params, i > 0 ? beats[i - 1] : undefined, next.variant + 1)
     }
     beats.push(next)
   })
@@ -834,6 +834,54 @@ function regenerateBeat(
   }
 }
 
+// 叙事蓝图驱动的镜头不回退到物件轮转模板：只净化术语与无人物痕迹，保留原有因果文本
+function sanitizeSpineBeat(
+  beat: ScriptBeat,
+  analysis: ThemeAnalysis,
+  params: GenerateParams,
+  prev?: ScriptBeat
+): ScriptBeat {
+  const hasCharacter = params.hasCharacter !== false
+  const cleanText = (raw: string): string => {
+    if (!raw) return ''
+    let out = raw
+      .replace(/镜头贴近/g, '贴近')
+      .replace(/被镜头清楚看见/g, '清楚可见')
+      .replace(/取景变化/g, '位置调整')
+      .replace(/运镜|机位|镜头|拍摄|推镜|拉镜|摇镜|跟拍|环绕|俯冲|光位|色温|逆光|侧光|布光|补光|光影|光照|曝光|调色|色调|影调|转场|特效|剪辑|旁白|台词|叙事|情绪|氛围|张力|节奏|美感|专业|视线引导|视觉隐喻|象征|隐喻|\{[^}]+\}/g, '')
+    if (!hasCharacter) out = out.replace(/人物[^，。；]*/g, '').replace(/她|他|双手|面部|指尖|脚步/g, '')
+    return out
+      .replace(/[，,]{2,}|；；+/g, '，')
+      .replace(/^[，,、；;\s]+|[，,、；;\s]+$/g, '')
+      .trim()
+  }
+  const action = cleanText(beat.action) || `${analysis.coreObject}与${beat.supporting}的接触处出现可见变化`
+  const effect = cleanText(beat.effect) || `这一刻的状态变化留下可辨痕迹`
+  const themeBeat = cleanText(beat.themeBeat || '')
+  return {
+    ...beat,
+    action,
+    effect,
+    themeBeat,
+    cause: cleanText(beat.cause) || (prev ? `承接上一刻：${prev.effect}` : `${analysis.coreObject}在${analysis.setting}中处于初始状态`),
+    consequence: cleanText(beat.consequence) || `${analysis.coreObject}的状态由此改变`,
+    goal: cleanText(beat.goal),
+    keywordCue: beat.keywordCue ? cleanText(beat.keywordCue) || undefined : undefined,
+  }
+}
+
+function repairBeat(
+  beat: ScriptBeat,
+  analysis: ThemeAnalysis,
+  params: GenerateParams,
+  prev?: ScriptBeat,
+  variantOffset = 0
+): ScriptBeat {
+  return beat.spineDriven
+    ? sanitizeSpineBeat(beat, analysis, params, prev)
+    : regenerateBeat(beat, analysis, params, prev, variantOffset)
+}
+
 // 供全脚本去重时换取动作句式变体，保持剧本与画面同源
 export function refreshScriptBeat(
   beat: ScriptBeat,
@@ -842,7 +890,9 @@ export function refreshScriptBeat(
   prev?: ScriptBeat,
   variantOffset = 1
 ): ScriptBeat {
-  return regenerateBeat(beat, analysis, params, prev, variantOffset)
+  return beat.spineDriven
+    ? sanitizeSpineBeat(beat, analysis, params, prev)
+    : regenerateBeat(beat, analysis, params, prev, variantOffset)
 }
 
 export interface ShotVisualPlan {
@@ -1021,7 +1071,8 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     { text: beat.effect, priority: 1 },
     { text: beat.keywordCue || '', priority: 1 },
     { text: frame ? fillVisual(frame, safeBeat) : neutralFrame(shotSize, safeBeat), priority: 2 },
-    ...(needsTheme && beat.themeBeat ? [{ text: beat.themeBeat, priority: 3 }] : []),
+    ...(needsTheme && beat.themeBeat && !/[：:]|→|从.+到/.test(beat.themeBeat)
+      ? [{ text: beat.themeBeat, priority: 3 }] : []),
     ...((beat.duration || 4) >= 3
       ? [{ text: ARTISTIC_DETAIL(focus, beat.index + (beat.variant || 0)), priority: 4 }]
       : []),
@@ -1045,17 +1096,9 @@ export function composeShotVisual(plan: ShotVisualPlan): { description: string; 
     const echo = echoes[(beat.index + (beat.variant || 0)) % echoes.length]
     if (echo && !description.includes(echo.slice(0, 6))) description = `${description}；${echo}`
   }
-  if (hasCharacter) {
+  if (hasCharacter && beat.index === 0) {
     const subject = beat.subject
-    if (!description.includes(subject)) {
-      description = `${subject}；${description}`
-    } else {
-      const first = description.indexOf(subject)
-      const second = description.indexOf(subject, first + subject.length)
-      if (second > 0) {
-        description = `${description.slice(0, second)}人物${description.slice(second + subject.length)}`
-      }
-    }
+    if (!description.includes(subject)) description = `${subject}；${description}`
   }
   description = sanitizeVisualDescription(description, {
     shotSize, focus, supporting, hasCharacter,
@@ -1195,11 +1238,11 @@ function applyRuleFixes(
         }
         return
       }
-      let next = regenerateBeat(beat, analysis, fixParams, prev, beat.variant + 2)
+      let next = repairBeat(beat, analysis, fixParams, prev, beat.variant + 2)
       if (issue.category === '元素作用') {
         const element = issue.detail.match(/「([^」]+)」/)?.[1]
         if (element && isConcreteNoun(element)) {
-          next = regenerateBeat({ ...next, focus: element }, analysis, fixParams, prev, next.variant + 1)
+          next = repairBeat({ ...next, focus: element }, analysis, fixParams, prev, next.variant + 1)
         }
       }
       if (issue.category === '主题表达' || issue.category === '结尾呼应') {
@@ -1214,7 +1257,7 @@ function applyRuleFixes(
       }
       if (issue.category === '情绪变化' &&
           (EMOTION_PREACHING.test(`${next.action}${next.effect}`) || TELLING_EMOTION.test(`${next.action}${next.effect}`))) {
-        next = regenerateBeat(next, analysis, fixParams, prev, next.variant + 3)
+        next = repairBeat(next, analysis, fixParams, prev, next.variant + 3)
       }
       beats[i] = next
     })
@@ -1260,7 +1303,7 @@ function polishScriptPlan(
     if (SCRIPT_FORBIDDEN.test(`${beat.action}${beat.effect}${beat.themeBeat}`) ||
         (!hasCharacter && PERSON_TRACE_PATTERN.test(`${beat.action}${beat.effect}${beat.themeBeat}`)) ||
         !themeRelated(`${beat.action}${beat.effect}${beat.themeBeat}`, analysis)) {
-      return regenerateBeat(beat, analysis, params, i > 0 ? beats[i - 1] : undefined, beat.variant + 1)
+      return repairBeat(beat, analysis, params, i > 0 ? beats[i - 1] : undefined, beat.variant + 1)
     }
     return beat
   })
@@ -1282,7 +1325,7 @@ function polishScriptPlan(
       for (let attempt = 1; attempt <= 3; attempt++) {
         const alt = beat.spineDriven
           ? spineVariant(beat, i, attempt)
-          : regenerateBeat(beat, analysis, params, prev, attempt * 2 + 1)
+          : repairBeat(beat, analysis, params, prev, attempt * 2 + 1)
         const score = repetitionScore(alt)
         if (score < best.score) best = { beat: alt, score }
         if (score < 0.5) break
@@ -1305,7 +1348,7 @@ function polishScriptPlan(
     if (beat.spineDriven) return beat
     const limit = beat.duration <= 3 ? 46 : 84
     if (!hasCharacter || beat.action.length > limit || beat.action.length < 14 || beat.effect.length < 10) {
-      return regenerateBeat(beat, analysis, params, i > 0 ? chained[i - 1] : undefined, beat.variant + 1)
+      return repairBeat(beat, analysis, params, i > 0 ? chained[i - 1] : undefined, beat.variant + 1)
     }
     return beat
   })

@@ -122,7 +122,11 @@ export function humanizeBrief(text: string, hasCharacter: boolean): string {
     const tpl = templates[seed % templates.length]
     out = nouns.length ? tpl(nouns[0], nouns[1] || '') : '画面里的东西位置变了'
   }
-  if (out.length > 45) out = tidyBrief(out.slice(0, 44))
+  if (out.length > 45) {
+    const firstClause = out.split(/[，,]/)[0]
+    out = firstClause.length >= 6 ? tidyBrief(firstClause) : tidyBrief(out.slice(0, 44))
+  }
+  out = out.replace(/，?一名[^，。；]*$/, '').replace(/^[，,、\s]+|[，,、\s]+$/g, '')
   return out ? `${out.replace(/[。！？，,、\s]+$/, '')}。` : ''
 }
 
@@ -140,7 +144,7 @@ export function buildShotBrief(beat: ScriptBeat, hasCharacter: boolean): string 
     brief = `${trimEndPunctuation(brief)}，${trimEndPunctuation(outcome)}`
   }
   // 关键词句段同样转为大白话，保证关键词落实到最高优先级画面但不出现书面腔
-  const cue = plainLanguage(beat.keywordCue?.split(/[；;]/)[0] || '', hasCharacter)
+  const cue = plainLanguage((beat.keywordCue || '').replace(/^(?:作为日常细节先行铺垫|在关键节点发挥叙事作用)[：:]/, '').split(/[；;]/)[0], hasCharacter)
   if (cue && cue.length <= 26 && !brief.includes(cue) && (hasCharacter || !/人物|她|他|双手|面部|脚步|指尖/.test(cue))) {
     const merged = `${trimEndPunctuation(brief)}，${trimEndPunctuation(cue)}`
     brief = merged.length <= 40 ? merged : brief

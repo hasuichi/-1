@@ -278,14 +278,14 @@ export function buildGlobalVisual(
 ): GlobalVisual {
   const { theme, mood, searchContext = '', hasCharacter = true } = params
   const character = hasCharacter
-    ? `主角：${analysis.subjectLook}，身处「${theme}」的核心人物，形象、服装与随身道具跨镜严格统一`
+    ? `主角：${analysis.subjectLook}，形象、服装与随身道具跨镜严格统一`
     : '无人物：纯场景与物件影像，画面中不出现任何人物、人脸、手部或人形剪影'
   const negativePrompt = hasCharacter
     ? profile.negativePrompt
     : `${profile.negativePrompt}, 人物, 人, 人脸, 手部, 人形, 剪影人物, 观众`
-  let scene = `主题为全片唯一核心——「${theme}」：核心对象「${analysis.coreObject}」与核心行为「${analysis.coreAction}」须贯穿每一镜，所有人物、场景与道具均围绕主题展开、保持因果与时空连贯；叙事空间：${analysis.setting}，${analysis.detail}；${profile.sceneHint}；光线基调为${analysis.lightingSpec.name}；影像服务于「${category.label}」——${category.structureHint}`
+  let scene = `「${theme}」发生在${analysis.setting}，画面以${analysis.coreObject}的具体变化推进；${analysis.detail}；${profile.sceneHint}；光线基调为${analysis.lightingSpec.name}；${category.label}叙事：${category.structureHint}`
   if (analysis.specificContent) {
-    scene += `；具体内容要求（优先级仅次于主题，须逐镜落实）：${analysis.specificContent}`
+    scene += `；具体内容：${analysis.specificContent}`
   }
   if (searchContext.trim()) {
     scene += `；背景参考：${searchContext.trim().slice(0, 120)}`
@@ -679,8 +679,8 @@ function deduplicateDescriptions(sb: Storyboard, analysis: ThemeAnalysis, script
         if (score < best.score) best = { description: candidate, score }
         if (score < 0.55) break
       }
-      // 仍与前文雷同时，换取剧本动作句式变体并整镜重写，保证与剧本同源
-      if (best.score >= 0.62 && beat) {
+      // 叙事蓝图镜仅换取取景/细节变体，绝不回退到物件轮转模板
+      if (best.score >= 0.62 && beat && !beat.spineDriven) {
         for (let attempt = 1; attempt <= 3; attempt++) {
           const altBeat = refreshScriptBeat(beat, analysis, sb.meta, undefined, attempt * 2)
           const candidate = composeShotVisual({

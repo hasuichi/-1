@@ -412,7 +412,7 @@ function extractThemeCore(theme: string, fallbackProps: string[], themeNouns: st
       }
     }
   }
-  if (!coreObject) coreObject = fallbackProps[0] || '核心物件'
+  if (!coreObject) coreObject = fallbackProps[0] || theme.slice(0, 6) || '画面主体'
   let coreAction = ''
   for (const a of ACTION_PATTERNS) {
     if (a.test.test(theme)) { coreAction = a.action; tokens.push(a.action); break }
@@ -488,7 +488,7 @@ export function analyzeThemeDetailed(theme: string, mood = '', specificContent =
     themeText.includes(p) || themeBigrams.some(g => p.includes(g))
   )
   if (!result.environment) result.environment = themeNouns.length
-    ? `围绕${themeNouns[0]}的实体空间` : '围绕主题核心物件的实体空间'
+    ? `围绕${themeNouns[0]}的实体空间` : '与主题相关的具体场景'
   if (!result.detail) result.detail = allNouns.length
     ? `${allNouns.slice(0, 3).join('、')}的轮廓` : '主题物件的轮廓与表面细节'
   if (!result.props.length) result.props = allNouns.slice(0, 4)

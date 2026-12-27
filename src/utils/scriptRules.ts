@@ -92,7 +92,7 @@ export function buildInputSummary(
   selected: string[]
 ): string {
   return [
-    `1. 主题：${params.theme}（核心对象：${analysis.coreObject}；核心行为：${analysis.coreAction}）`,
+    `1. 主题：${params.theme}（围绕${analysis.coreObject}展开${analysis.coreAction}）`,
     `2. 关键词：${selected.length ? selected.join('、') : '无'}`,
     `3. 时长：${params.duration} 秒`,
     `4. 人物设置：${params.hasCharacter === false ? '无人物' : '有人物（数量尽量少）'}`,
@@ -149,7 +149,7 @@ export function analyzeElementRoles(
   return selected.map((item, i) => {
     const base: ElementRole = {
       element: item,
-      relation: `与核心对象「${analysis.coreObject}」及核心行为「${analysis.coreAction}」同处${analysis.setting}`,
+      relation: `与${analysis.coreObject}及${analysis.coreAction}同处${analysis.setting}`,
       presentation: `${item}的具体位置、边缘或与相邻物件的接触状态`,
       role: roleForElement(item, analysis),
       position: `第 ${Math.min(beatCount, Math.max(1, Math.floor(((i + 0.5) * beatCount) / Math.max(1, selected.length))))} 镜前后`,
@@ -182,7 +182,7 @@ export function buildElementCoverage(
     const prior = plan.beats.slice(0, i)
     const repeat = prior.some(prev => prev.focus === b.focus)
     const reason = !repeat ? '首次引入，承担本镜主要动作'
-      : b.focus === analysis.coreObject ? '核心对象贯穿全片，随阶段呈现新状态'
+      : b.focus === analysis.coreObject ? `${analysis.coreObject}贯穿全片，随阶段呈现新状态`
         : i >= plan.beats.length - 2 ? '结尾回扣前文元素，形成呼应'
           : '同一元素在因果推进中再次出现，状态已变化'
     return { shot: i + 1, element: b.focus, supporting: b.supporting, repeat, reason }

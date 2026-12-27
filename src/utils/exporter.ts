@@ -1,18 +1,16 @@
 import type { CameraMove, ShotSize, Storyboard } from '../types'
-import { analyzeThemeDetailed, CAMERA_MOVES, SHOT_SIZE_SPECS } from './cinematography'
+import { CAMERA_MOVES, SHOT_SIZE_SPECS } from './cinematography'
 import { deriveBriefFromVisual } from './shotBrief'
 
 export function toMarkdown(sb: Storyboard): string {
   const gv = sb.globalVisual
   const m = sb.meta
-  const core = analyzeThemeDetailed(m.theme, m.mood, m.specificContent)
   const lines: string[] = [
     `# 分镜脚本：${m.theme}`,
     '',
     '## 概览',
     `- 主题（全片唯一核心）：${m.theme}`,
     `- 具体内容（优先级仅次于主题）：${m.specificContent || '未指定'}`,
-    `- 核心对象 / 核心行为：${core.coreObject} / ${core.coreAction}`,
     `- 总时长：${m.duration} 秒`,
     `- 画幅比例：${m.aspectRatio}`,
     `- 视频分类：${m.videoCategory || '电影'}`,

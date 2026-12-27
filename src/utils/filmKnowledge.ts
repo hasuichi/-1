@@ -105,7 +105,8 @@ function splitClauses(text: string): string[] {
 function relevanceAnchors(params: GenerateParams, analysis: ThemeAnalysis): string[] {
   return Array.from(new Set([
     analysis.coreObject,
-    params.theme.slice(0, 8),
+    params.theme.trim(),
+    analysis.coreObject,
     ...analysis.themeTokens,
     ...analysis.specificItems,
     ...(params.specificContent ? extractAnchorNouns(params.specificContent) : []),
@@ -121,6 +122,38 @@ function extractAnchorNouns(text: string): string[] {
 function visibleKeywordClause(term: string, shot: Storyboard['shots'][number], analysis: ThemeAnalysis, hasCharacter: boolean): string {
   void classifyKeywordAngle(term)
   return keywordUsage(term, analysis.coreObject, shot.description.slice(0, 6), analysis, hasCharacter, Number(shot.no) || 0, '自然落在画面中')
+}
+
+// 清除「把毛衣放回毛衣旁」「它跟前」「一名穿轻便」等自指、代词与截断病句
+function cleanWritingArtifacts(
+  shot: Storyboard['shots'][number],
+  core: string,
+  hasCharacter: boolean
+): boolean {
+  const fix = (raw: string, isBrief: boolean): string => {
+    let out = raw
+    if (isBrief) {
+      out = out.replace(/一名[^，。；]*(?:的人物|人物)/g, '人物').replace(/，?一名[^，。；]*$/, '')
+    }
+    if (!hasCharacter) out = out.replace(/人物|一名[^，。；]*(?:的人物|人物)|她|他|双手|面部|指尖|脚步/g, '')
+    if (core.length >= 2) {
+      out = out
+        .replace(new RegExp(`(把|将)${core}([^，；。]{0,8})(?:放回|挪到|带到|移到)${core}(?:旁|近旁|跟前|一侧)?`, 'g'), `$1${core}$2放稳`)
+        .replace(new RegExp(`${core}([^，；。]{0,8})与${core}依次安置`, 'g'), `${core}$1安置停稳`)
+        .replace(new RegExp(`${core}轻轻放回${core}旁`, 'g'), `${core}轻轻放稳`)
+        .replace(/放回它旁|送到它跟前|它处于|它停在/g, m => m.replace('它', core))
+    }
+    return out
+      .replace(/[，,]{2,}|；；+/g, '，')
+      .replace(/^[，,、；;\s]+|[，,、；;\s]+$/g, '')
+      .trim()
+  }
+  const brief = fix(shot.brief, true)
+  const description = fix(shot.description, false)
+  if (brief === shot.brief && description === shot.description) return false
+  shot.brief = brief ? (brief.endsWith('。') ? brief : `${brief}。`) : `${core}在画面中清楚可见。`
+  shot.description = description || shot.description
+  return true
 }
 
 function composeStructuredPrompt(shot: Storyboard['shots'][number], sb: Storyboard, params: GenerateParams, core: string, mainTone: string): void {
@@ -150,6 +183,7 @@ export function applyKnowledgeUpgrade(
   const anchors = relevanceAnchors(params, analysis)
   const hasCharacter = sb.meta.hasCharacter !== false
   const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
+  const seenBriefs: string[] = []
 
   shots.forEach((shot, i) => {
     // 1. 对白：禁止解释主题与说教，改为画面自身承担（以画面为先 + 潜台词）
@@ -170,6 +204,22 @@ export function applyKnowledgeUpgrade(
       shot.brief = next
     }
 
+    // 2.5 简述去重：相邻或全片不得出现同句复述；不用「它」硬替换名词，避免「放回它旁」病句
+    const briefKey = shot.brief.replace(/[，。；、\s]/g, '').slice(0, 14)
+    if (seenBriefs.some(prev => prev === briefKey || (prev.length >= 8 && briefKey.includes(prev.slice(0, 8))))) {
+      // 只取描述中完整的第一个分句，绝不按字数硬截断出残句
+      const alt = splitClauses(shot.description)
+        .map(c => c.split(/[，,]/)[0].trim())
+        .find(c => c.length >= 8 && c.length <= 40 && !shot.brief.includes(c.slice(0, 8)) && !JARGON_BRIEF.test(c) &&
+          !/自头部|从头到脚|取至腰部|入画|居中|画面中心|前景|后景|镜头|景别|→|[：:]/.test(c) &&
+          (c.includes(core) || selected.some(k => c.includes(k))))
+      if (alt) {
+        issues.push({ shot: i + 1, rule: '一镜一任务/避免重复', detail: `第 ${i + 1} 镜简述复述前文，已改用本镜独有的动作`, fixed: true })
+        shot.brief = `${tidyText(alt)}。`
+      }
+    }
+    seenBriefs.push(briefKey)
+
     // 3. 一镜一任务：画面描述超过 4 个逗号分句时，只保留前 2 个核心分句
     const clauses = splitClauses(shot.description)
     if (MULTI_ACTION.test(shot.description) || clauses.length > 2) {
@@ -186,8 +236,25 @@ export function applyKnowledgeUpgrade(
       const anchor = selected.length ? selected[i % selected.length] : core
       const clause = visibleKeywordClause(anchor, shot, analysis, hasCharacter) || `${anchor}在画面中保持可辨`
       issues.push({ shot: i + 1, rule: '主题/关键词绝对相关', detail: `第 ${i + 1} 镜与主题及关键词完全无关，已锚定「${anchor}」`, fixed: true })
-      shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${anchor}在画面中清楚可见。`
+      const tail = clause.split(/[，,]/)[0].trim()
+      shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${tail.length >= 4 && tail.length <= 24 ? tail : `${anchor}在画面中清楚可见`}。`
       shot.description = `${tidyText(shot.description)}；${clause}`
+    }
+
+    // 3.6 关键词词性自检：抽象/动作/概念词不得被当成可搬动物件（禁止「把柔软抵在…」这类错误）
+    const nonObject = selected.filter(t => classifyKeywordAngle(t) !== 'object')
+    for (const term of nonObject) {
+      const bad = new RegExp(`(?:把|将|抵在|移到|挪到|放回|按住|轻轻挪)[^；，。]{0,6}${term}`)
+      if (bad.test(shot.description)) {
+        const clause = visibleKeywordClause(term, shot, analysis, hasCharacter)
+        issues.push({ shot: i + 1, rule: '关键词词性正确', detail: `第 ${i + 1} 镜把「${term}」误作物件搬动，已改为可见外化`, fixed: true })
+        shot.description = shot.description.replace(bad, clause)
+      }
+    }
+
+    // 3.7 写作病句自检：禁止自指搬动、代词病句、人物形象混入简述与截断残句
+    if (cleanWritingArtifacts(shot, core, hasCharacter)) {
+      issues.push({ shot: i + 1, rule: '只写可见/自然写作', detail: `第 ${i + 1} 镜修正自指或残句`, fixed: true })
     }
 
     // 4. 光线一致性：统一主光描述，避免同场每镜换一套光
@@ -230,7 +297,8 @@ export function applyKnowledgeUpgrade(
     const clause = visibleKeywordClause(term, shot, analysis, hasCharacter) || `${term}在画面中清楚可见`
     issues.push({ shot: idx + 1, rule: '关键词实质落位', detail: `关键词「${term}」未在剧本中出现，已嵌入第 ${idx + 1} 镜`, fixed: true })
     shot.description = `${tidyText(shot.description)}；${clause}`
-    shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${clause.slice(0, 18)}。`
+    const shortClause = clause.split(/[，,]/)[0].trim()
+    shot.brief = `${tidyText(shot.brief.replace(/。$/, ''))}，${shortClause.length <= 24 ? shortClause : `${core}在画面中清楚可见`}。`
     composeStructuredPrompt(shot, sb, params, core, mainTone)
   })
 
