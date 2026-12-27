@@ -171,7 +171,8 @@ function composeStructuredPrompt(shot: Storyboard['shots'][number], sb: Storyboa
 export function applyKnowledgeUpgrade(
   sb: Storyboard,
   params: GenerateParams,
-  analysis: ThemeAnalysis
+  analysis: ThemeAnalysis,
+  preserveSource = false
 ): { storyboard: Storyboard; issues: KnowledgeIssue[] } {
   const issues: KnowledgeIssue[] = []
   const shots = sb.shots.map(s => ({ ...s }))
@@ -187,13 +188,13 @@ export function applyKnowledgeUpgrade(
 
   shots.forEach((shot, i) => {
     // 1. 对白：禁止解释主题与说教，改为画面自身承担（以画面为先 + 潜台词）
-    if (shot.dialogue && EXPLAINING_DIALOGUE.test(shot.dialogue)) {
+    if (!preserveSource && shot.dialogue && EXPLAINING_DIALOGUE.test(shot.dialogue)) {
       issues.push({ shot: i + 1, rule: '以画面为先/潜台词', detail: `第 ${i + 1} 镜对白含解释性说教`, fixed: true })
       shot.dialogue = ''
     }
 
     // 2. 画面简述：可懂的人话，禁止术语与超长堆叠
-    if (JARGON_BRIEF.test(shot.brief) || shot.brief.length > 46) {
+    if (!preserveSource && (JARGON_BRIEF.test(shot.brief) || shot.brief.length > 46)) {
       const cleaned = shot.brief
         .replace(/焦点|陪衬|母题|景深|景别|纵深|视觉中心|层次清楚|位置明确|清晰可辨|间距清楚|叙事|张力/g, '')
         .replace(/[，,、]{2,}/g, '，')
@@ -206,7 +207,7 @@ export function applyKnowledgeUpgrade(
 
     // 2.5 简述去重：相邻或全片不得出现同句复述；不用「它」硬替换名词，避免「放回它旁」病句
     const briefKey = shot.brief.replace(/[，。；、\s]/g, '').slice(0, 14)
-    if (seenBriefs.some(prev => prev === briefKey || (prev.length >= 8 && briefKey.includes(prev.slice(0, 8))))) {
+    if (!preserveSource && seenBriefs.some(prev => prev === briefKey || (prev.length >= 8 && briefKey.includes(prev.slice(0, 8))))) {
       // 只取描述中完整的第一个分句，绝不按字数硬截断出残句
       const alt = splitClauses(shot.description)
         .map(c => c.split(/[，,]/)[0].trim())
@@ -222,7 +223,7 @@ export function applyKnowledgeUpgrade(
 
     // 3. 一镜一任务：画面描述超过 4 个逗号分句时，只保留前 2 个核心分句
     const clauses = splitClauses(shot.description)
-    if (MULTI_ACTION.test(shot.description) || clauses.length > 2) {
+    if (!preserveSource && (MULTI_ACTION.test(shot.description) || clauses.length > 2)) {
       const trimmed = clauses.slice(0, 2).join('；')
       if (trimmed.length >= 8) {
         issues.push({ shot: i + 1, rule: '一镜一任务', detail: `第 ${i + 1} 镜描述承载过多动作节点`, fixed: true })
@@ -232,7 +233,7 @@ export function applyKnowledgeUpgrade(
 
     // 3.5 绝对相关性：每一镜的简述与描述都必须包含主题核心或已选关键词的可见锚点
     const shotText = `${shot.brief}${shot.description}${shot.dialogue}`
-    if (anchors.length && !anchors.some(a => shotText.includes(a))) {
+    if (!preserveSource && anchors.length && !anchors.some(a => shotText.includes(a))) {
       const anchor = selected.length ? selected[i % selected.length] : core
       const clause = visibleKeywordClause(anchor, shot, analysis, hasCharacter) || `${anchor}在画面中保持可辨`
       issues.push({ shot: i + 1, rule: '主题/关键词绝对相关', detail: `第 ${i + 1} 镜与主题及关键词完全无关，已锚定「${anchor}」`, fixed: true })
@@ -242,7 +243,7 @@ export function applyKnowledgeUpgrade(
     }
 
     // 3.6 关键词词性自检：抽象/动作/概念词不得被当成可搬动物件（禁止「把柔软抵在…」这类错误）
-    const nonObject = selected.filter(t => classifyKeywordAngle(t) !== 'object')
+    const nonObject = preserveSource ? [] : selected.filter(t => classifyKeywordAngle(t) !== 'object')
     for (const term of nonObject) {
       const bad = new RegExp(`(?:把|将|抵在|移到|挪到|放回|按住|轻轻挪)[^；，。]{0,6}${term}`)
       if (bad.test(shot.description)) {
@@ -283,8 +284,8 @@ export function applyKnowledgeUpgrade(
     composeStructuredPrompt(shot, sb, params, core, mainTone)
   })
 
-  // 7. 关键词全局落位保障：每个已选关键词至少在 1 镜承担实质可见作用（不按镜头平均分配）
-  selected.forEach((term, k) => {
+  // 7. 关键词全局落位保障：每个已选关键词至少在 1 镜承担实质可见作用（粘贴剧本模式跳过）
+  if (!preserveSource) selected.forEach((term, k) => {
     const present = shots.some(s => `${s.brief}${s.description}${s.dialogue}`.includes(term))
     if (present) return
     const angle = classifyKeywordAngle(term)

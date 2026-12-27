@@ -18,6 +18,9 @@ import {
 import { buildScriptPlan } from './utils/scriptPlanner'
 import { normalizeThemeAnalysis } from './utils/narrativeLogic'
 import { applyKnowledgeUpgrade } from './utils/filmKnowledge'
+import { parsePastedScript } from './utils/pastedScript'
+import { resolveStyleProfile } from './utils/styleProfiles'
+import { resolveVideoCategory } from './utils/videoCategories'
 import { runScriptPipeline, runStoryboardPipeline } from './utils/stagePipeline'
 import { researchForScript, researchForStoryboard, researchSelectedKeywords } from './utils/scriptResearch'
 import {
@@ -121,10 +124,84 @@ async function generateWithQuality(
   }
 }
 
+// 粘贴已有剧本模式：以原文为唯一剧本依据，不执行主题联想、关键词检索与剧本重写
+async function generateFromPastedScript(
+  params: GenerateParams,
+  onProgress?: (p: GenerationProgress) => void
+): Promise<Storyboard> {
+  const report = (stage: string, percent: number) => onProgress?.({ stage, percent })
+  report('正在解析粘贴的已有剧本', 8)
+  await sleep(180)
+  const parsed = parsePastedScript(params.pastedScript || '', params)
+  const p = parsed.effectiveParams
+  report(`已按原文拆分为 ${parsed.scenes.length} 个剧情节点`, 18)
+  const profile = resolveStyleProfile(p.style, p.customStyle)
+  const category = resolveVideoCategory(p.videoCategory)
+  let sb = createDraftStoryboard(p, parsed.analysis, profile, category, parsed.plan)
+  // 全局视觉说明直接取自粘贴剧本原文，不混入主题联想或元叙述
+  sb = {
+    ...sb,
+    globalVisual: {
+      ...sb.globalVisual,
+      scene: `依据粘贴剧本：${parsed.scenes.map(s => s.visual).join('；').slice(0, 240)}`,
+    },
+  }
+  const keepDialogue = (storyboard: Storyboard): Storyboard => ({
+    ...storyboard,
+    shots: storyboard.shots.map((s, i) => ({
+      ...s,
+      dialogue: p.defaultNarration === false ? '' : (parsed.scenes[i]?.dialogue || ''),
+    })),
+  })
+  sb = keepDialogue(sb)
+
+  const model = p.scriptModel
+  if (model?.enabled && model.apiKey.trim() && model.model.trim() && model.useForStoryboard) {
+    try {
+      sb = await runStoryboardPipeline(sb, category, model, stage => report(stage, 56), undefined, [])
+    } catch (e) {
+      console.warn('外接分镜增强失败，已保留粘贴剧本的本地拆解：', e)
+      report('外接分镜增强暂不可用，已保留本地分镜草稿', 56)
+    }
+    sb = keepDialogue(sb)
+  }
+
+  const passes = qualityPasses(p)
+  for (let pass = 1; pass <= passes; pass++) {
+    report(`正在打磨粘贴剧本分镜 ${pass}/${passes}`, 58 + Math.round((pass / passes) * 36))
+    await sleep(p.qualityTier === 'deep' ? 720 : 600)
+    try {
+      sb = refineStoryboard(sb, pass, parsed.analysis, parsed.plan)
+    } catch {
+      // 单轮打磨异常不影响其余轮次与最终输出
+    }
+    sb = keepDialogue(sb)
+  }
+
+  report('知识库自检与专业规则修复', 96)
+  try {
+    const upgraded = applyKnowledgeUpgrade(sb, p, parsed.analysis, true)
+    sb = upgraded.storyboard
+    if (upgraded.issues.length) report(`知识库自检修复 ${upgraded.issues.length} 处专业问题`, 97)
+  } catch {
+    // 自检异常不影响已生成的分镜
+  }
+  report('正在对齐时长并校验脚本逻辑', 97)
+  await sleep(160)
+  try {
+    sb = { ...sb, shots: alignDurations(sb.shots, sb.meta.duration) }
+  } catch {
+    // 时长对齐失败时沿用已生成的镜头时长
+  }
+  report('分镜脚本生成完成', 100)
+  return { ...sb, meta: { ...sb.meta, pastedScript: p.pastedScript } }
+}
+
 async function generateWithQualityCore(
   params: GenerateParams,
   onProgress?: (p: GenerationProgress) => void
 ): Promise<Storyboard> {
+  if (params.pastedScript?.trim()) return generateFromPastedScript(params, onProgress)
   const report = (stage: string, percent: number, detail?: string) =>
     onProgress?.({ stage, percent, detail })
 
@@ -305,7 +382,10 @@ export async function generateStoryboard(
 ): Promise<StoryboardResult> {
   if (MOCK_MODE) {
     try {
-      return { ok: true, data: await generateWithQuality(params, onProgress) }
+      const data = params.pastedScript?.trim()
+        ? await generateFromPastedScript(params, onProgress)
+        : await generateWithQuality(params, onProgress)
+      return { ok: true, data }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : '分镜生成失败' }
     }

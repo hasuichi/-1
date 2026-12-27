@@ -126,6 +126,7 @@ export interface Storyboard {
     defaultNarration: boolean
     qualityTier: QualityTier
     qualityMinutes: number
+    pastedScript?: string
   }
   globalVisual: GlobalVisual
   shots: Shot[]
@@ -168,6 +169,7 @@ export interface GenerateParams {
   defaultNarration?: boolean
   qualityTier?: QualityTier
   qualityMinutes?: number
+  pastedScript?: string
 }
 
 export interface GenerationProgress {

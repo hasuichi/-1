@@ -49,6 +49,8 @@ function pillClass(active: boolean): string {
 
 export default function InputPage({ onSuccess }: Props) {
   const { showToast } = useToast()
+  const [inputMode, setInputMode] = useState<'theme' | 'script'>('theme')
+  const [pastedScript, setPastedScript] = useState('')
   const [theme, setTheme] = useState('')
   const [specificContent, setSpecificContent] = useState('')
   const [durationPreset, setDurationPreset] = useState<DurationPreset>(30)
@@ -272,17 +274,31 @@ export default function InputPage({ onSuccess }: Props) {
     e.preventDefault()
     setError('')
 
-    // 1) 主题非空
-    if (!theme.trim()) {
-      setError('请填写主题')
-      return
-    }
-    // 2) 敏感词检测
-    const safety = checkSensitive(theme)
-    if (!safety.ok) {
-      showToast(`主题包含敏感词「${safety.hit}」，请修改后重试`)
-      setError(`主题包含敏感词「${safety.hit}」，请修改后重试`)
-      return
+    // 粘贴已有剧本模式：无视主题、具体内容、关键词、情绪与有无人物模块
+    if (inputMode === 'script') {
+      if (!pastedScript.trim()) {
+        setError('请粘贴已有剧本文本')
+        return
+      }
+      const safety = checkSensitive(pastedScript)
+      if (!safety.ok) {
+        showToast(`剧本包含敏感词「${safety.hit}」，请修改后重试`)
+        setError(`剧本包含敏感词「${safety.hit}」，请修改后重试`)
+        return
+      }
+    } else {
+      // 1) 主题非空
+      if (!theme.trim()) {
+        setError('请填写主题')
+        return
+      }
+      // 2) 敏感词检测
+      const safety = checkSensitive(theme)
+      if (!safety.ok) {
+        showToast(`主题包含敏感词「${safety.hit}」，请修改后重试`)
+        setError(`主题包含敏感词「${safety.hit}」，请修改后重试`)
+        return
+      }
     }
     // 3) 时长合法（6–1800，保证至少 3 镜且每镜 ≥ 2 秒）
     let duration: number
@@ -341,15 +357,17 @@ export default function InputPage({ onSuccess }: Props) {
       return
     }
 
-    if (selectedSuggestions.length === 0) {
-      setError(suggestionsLoading
-        ? '正在联网检索关键词，也可以直接自行添加后提交'
-        : '请至少选择或自行添加 1 个关键词（自行添加无需联网检索）')
-      return
-    }
-    if (selectedSuggestions.length > maxSuggestionPicks) {
-      setError(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
-      return
+    if (inputMode === 'theme') {
+      if (selectedSuggestions.length === 0) {
+        setError(suggestionsLoading
+          ? '正在联网检索关键词，也可以直接自行添加后提交'
+          : '请至少选择或自行添加 1 个关键词（自行添加无需联网检索）')
+        return
+      }
+      if (selectedSuggestions.length > maxSuggestionPicks) {
+        setError(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
+        return
+      }
     }
     const model = scriptModelConfig
     const modelReady = Boolean(model.enabled && (model.apiKey.trim() || import.meta.env.VITE_LLM_API_KEY?.trim()) && model.model.trim())
@@ -359,19 +377,21 @@ export default function InputPage({ onSuccess }: Props) {
       showToast('未填写外接模型 API Key，已自动改用本地引擎生成；可在「外接 AI 写作」中补填')
     }
 
+    const isPaste = inputMode === 'script'
     const params: GenerateParams = {
-      theme: theme.trim(),
-      specificContent: specificContent.trim(),
+      theme: isPaste ? '' : theme.trim(),
+      specificContent: isPaste ? '' : specificContent.trim(),
       duration,
       aspectRatio,
       videoCategory,
       hasCharacter,
-      selectedSuggestions,
-      enrichSuggestions,
-      suggestionPool: webSuggestionPool,
+      selectedSuggestions: isPaste ? [] : selectedSuggestions,
+      enrichSuggestions: isPaste ? false : enrichSuggestions,
+      suggestionPool: isPaste ? [] : webSuggestionPool,
       style,
       customStyle: style === '自定义' ? customStyle.trim() : '',
-      mood: mood.trim(),
+      mood: isPaste ? '' : mood.trim(),
+      pastedScript: isPaste ? pastedScript.trim() : undefined,
       shotCountMode,
       fixedCount: fixed,
       randomMin: rMin,
@@ -418,6 +438,47 @@ export default function InputPage({ onSuccess }: Props) {
       </header>
 
       <form onSubmit={handleSubmit} className="rounded-2xl bg-card border border-border p-5 sm:p-7 space-y-7">
+        <div className="flex gap-1.5 rounded-xl bg-black/30 border border-border p-1">
+          <button
+            type="button"
+            onClick={() => setInputMode('theme')}
+            className={`flex-1 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-medium transition-all ${pillClass(inputMode === 'theme')}`}
+          >
+            主题创作
+          </button>
+          <button
+            type="button"
+            onClick={() => setInputMode('script')}
+            className={`flex-1 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-medium transition-all ${pillClass(inputMode === 'script')}`}
+          >
+            粘贴已有剧本
+          </button>
+        </div>
+
+        {inputMode === 'script' && (
+          <div className="rounded-2xl border border-primary/40 bg-primary/[0.06] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="pastedScript" className="text-sm font-semibold">
+                已有剧本 <span className="text-primary">*</span>
+                <span className="ml-1 text-[11px] font-normal text-muted">直接作为唯一剧本依据，按原文拆解分镜</span>
+              </label>
+              <span className="text-[11px] text-muted shrink-0">{pastedScript.length}/20000</span>
+            </div>
+            <textarea
+              id="pastedScript"
+              value={pastedScript}
+              onChange={e => setPastedScript(e.target.value)}
+              maxLength={20000}
+              rows={12}
+              placeholder={'可直接粘贴完整剧本、分场脚本、分镜表或逐段画面描述。例如：\n第 1 镜：清晨的钟表铺，老钟表匠把一只旧怀表放在工作台上，台灯照亮停住的指针。\n第 2 镜：他拧开后盖，镊子夹起一枚锈住的齿轮，指针轻轻颤了一下。\n台词：「还来得及。」'}
+              className="w-full min-h-[240px] rounded-xl bg-bg/70 border border-border px-3.5 py-3 text-sm text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/25 resize-y leading-relaxed"
+            />
+            <p className="text-[11px] text-blue-100/85 leading-relaxed">
+              此模式完全忽略主题、具体内容、关键词、情绪基调与有无人物设置；人物、场景与台词均从粘贴剧本中识别，不另写新剧本，也不强行塞入关键词。支持「第 N 镜 / 镜头 N / 场景 N /  numbered / 短横线 / 空行分段 / 表格」等格式。
+            </p>
+          </div>
+        )}
+
         <div>
           <span className="block text-sm font-semibold mb-2.5">时长</span>
           <div className="flex flex-wrap gap-2">
@@ -552,6 +613,8 @@ export default function InputPage({ onSuccess }: Props) {
           )}
         </div>
 
+        {inputMode === 'theme' && (
+        <>
         <div>
           <div className="flex items-center justify-between gap-2 mb-2">
             <label htmlFor="theme" className="text-sm font-semibold">
@@ -793,6 +856,8 @@ export default function InputPage({ onSuccess }: Props) {
             </div>
           </div>
         )}
+        </>
+        )}
 
         <div>
           <span className="block text-sm font-semibold mb-2.5">画幅比例（{RATIOS.length} 种）</span>
@@ -831,6 +896,7 @@ export default function InputPage({ onSuccess }: Props) {
           </div>
         </div>
 
+        {inputMode === 'theme' && (
         <div>
           <span className="block text-sm font-semibold mb-2.5">画面主体（决定画面内容与台词）</span>
           <div className="flex flex-wrap gap-2">
@@ -858,6 +924,7 @@ export default function InputPage({ onSuccess }: Props) {
               : '画面描述只呈现具体景物与物件，不出现人物；台词自动切换为景物旁白，并在出图提示词中排除人物。'}
           </div>
         </div>
+        )}
 
         <div>
           <span className="block text-sm font-semibold mb-2.5">视觉风格（{VISUAL_STYLES.length} 种 · 决定画面美学与质感）</span>
@@ -905,6 +972,7 @@ export default function InputPage({ onSuccess }: Props) {
           )}
         </div>
 
+        {inputMode === 'theme' && (
         <div>
           <label htmlFor="mood" className="block text-sm font-semibold mb-2">
             情绪基调 <span className="text-muted font-normal text-xs">（可选，可换行）</span>
@@ -919,6 +987,7 @@ export default function InputPage({ onSuccess }: Props) {
             className="w-full min-h-[72px] rounded-xl bg-bg/70 border border-border px-3.5 py-2.5 text-sm text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/25 resize-y leading-relaxed"
           />
         </div>
+        )}
 
         <div className="space-y-3 rounded-2xl bg-bg/40 border border-border p-4">
           <span className="block text-sm font-semibold">智能增强与生成质量</span>
@@ -1247,7 +1316,13 @@ export default function InputPage({ onSuccess }: Props) {
           disabled={submitting}
           className="w-full btn-gradient rounded-xl py-3.5 text-sm sm:text-base shadow-lg shadow-primary/20 hover:opacity-90 active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed transition-all"
         >
-          {submitting ? '正在创作分镜脚本...' : qualityTier === 'deep' ? `深度打磨生成（${qualityMinutes || '45'} 分钟质量档）` : '生成分镜脚本（30 分钟打磨档）'}
+          {submitting
+            ? '正在创作分镜脚本...'
+            : inputMode === 'script'
+              ? '按粘贴剧本直接生成分镜脚本'
+              : qualityTier === 'deep'
+                ? `深度打磨生成（${qualityMinutes || '45'} 分钟质量档）`
+                : '生成分镜脚本（30 分钟打磨档）'}
         </button>
       </form>
 

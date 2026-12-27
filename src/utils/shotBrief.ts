@@ -72,7 +72,7 @@ const BRIEF_HUMAN_DICT: Array<[RegExp, string]> = [
   [/缓缓升腾|轻轻升腾|慢慢升腾|升腾|袅袅升起/g, '冒出来'],
   [/缓缓散开|轻轻散开|慢慢散开|弥散|蔓延/g, '散开'],
   [/[^，。；]{0,6}(?:边缘外形|边缘轮廓|边线|轮廓|边缘)[^，。；]{0,4}(?:显出|呈现)(?:肌理|纹理|质感)/g, '边上能看出纹路'],
-  [/在[^，。；]{0,8}(?:斜光|侧光|柔光|光照|逆光|光)[^，。；]*(?=，|。|；|$)/g, ''],
+  [/在[^，。；]{0,6}(?:斜光|侧光|柔光|光照|逆光)下(?=[，。；]|$)/g, ''],
   [/显出肌理|显出纹理|呈现肌理|显出质感/g, '能看出纹路'],
   [/边缘外形|边缘轮廓|边线|轮廓|边缘/g, '边儿'],
   [/肌理|纹理|质感/g, '纹路'],
@@ -109,7 +109,7 @@ export function humanizeBrief(text: string, hasCharacter: boolean): string {
   for (const [re, rep] of BRIEF_HUMAN_DICT) processed = processed.replace(re, rep)
   let out = tidyBrief(plainLanguage(processed, hasCharacter))
   // 若替换掉术语后仍是抽象分镜腔，从已口语化的文本抽取具象名词，给出自然且随镜头变化的兜底句
-  if (out.length < 5 || BRIEF_ABSTRACT_NOUN.test(out)) {
+  if (out.length < 2 || BRIEF_ABSTRACT_NOUN.test(out)) {
     const nouns = extractNounPhrases(processed)
       .filter(n => !BRIEF_ABSTRACT_NOUN.test(n) && !/放回|回原处|开阔处|空着的地方|置于/.test(n) && !/^(?:回|放|按|挪|翻|推|收|贴|先)/.test(n))
       .slice(0, 2)
