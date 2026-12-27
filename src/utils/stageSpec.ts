@@ -188,9 +188,13 @@ const FORMAT_STANDARDS = `A. 剧本格式硬性规范
 - 对白必须承担功能：每句至少满足一项——推进冲突、暴露人物、制造悬念、埋设伏笔；严禁向观众解释背景的说明性对白。
 - 对白必须符合人物年龄、身份、地域、教育程度与当下情绪，不同角色说话方式必须可区分。`
 
-const REALITY_STANDARDS = `B. 合理性硬性规范
+const REALITY_STANDARDS = `B. 合理性与叙事逻辑硬性规范
 - 因果可追溯：人物每个重要行动前必须有铺垫或动机来源；剧本中每个信息后面必须有回收。交稿前逐条自查这两点。
 - 冲突结构完整：主角必须有明确目标、具体阻力，以及被迫做出选择的时刻；没有选择时刻的场次视为不合格，必须重写。
+- 场景价值翻转：每场结束必须让处境、信息或代价至少改变一项，不写只交代信息的水场；下一场必须承接上一场留下的可见结果。
+- 信息递进：先定「观众先看见什么 → 形成什么判断 → 下一条证据如何改变判断」，镜头为信息与表演服务，不为了展示技巧而切。
+- 伏笔与回收：被强调的物件或细节先作为日常细节自然出现，后在关键节点以行动兑现；不用「恍然大悟」式解释对白收场。
+- 关键词按叙事功能自然运用：可在一镜铺垫、在另一镜回收，也可跨镜缺席；严禁「每镜分配固定数量关键词」或把抽象词硬摆成物件。
 - 时空连续：场景切换必须交代清楚时间与空间关系，不允许无交代跳转。
 - 拒绝巧合解决问题：不允许用「恰好」「突然出现」「意外得知」推进关键情节。`
 
@@ -333,8 +337,8 @@ export function buildStageUserPrompt(stage: StageName, ctx: StageContext): strin
     ctx.mood ? `情绪基调（只能用画面与声音体现，不得直接写情绪标签）：${ctx.mood}` : '',
     `视频分类：${profile.label}（${profile.structureHint}）；${GENRE_CRAFT[ctx.category] || ''}`,
     `人物设置：${ctx.hasCharacter ? '有人物，人物尽量少且动机清楚' : '无人物，全程不得出现人物、人脸、手部、人形痕迹与对白'}`,
-    ctx.selectedKeywords.length ? `已选关键词：${ctx.selectedKeywords.join('、')}` : '',
-    ctx.usageNotes.length ? `关键词联网核验用法（按此词性正确落位，不得当物件摆放或喊口号）：${ctx.usageNotes.join('；')}` : '',
+    ctx.selectedKeywords.length ? `已选关键词（供按叙事功能挑选使用，不要求每镜都有，也不要求平均分配）：${ctx.selectedKeywords.join('、')}` : '',
+    ctx.usageNotes.length ? `关键词联网核验用法（按此词性在契合的剧情节点铺垫与回收，不得当物件硬摆或喊口号）：${ctx.usageNotes.join('；')}` : '',
   ]
   const stageLines: Record<StageName, string[]> = {
     logline: [

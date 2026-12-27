@@ -1,9 +1,10 @@
 import type { GenerateParams, ShotSize } from '../types'
 import { PERSON_TRACE_PATTERN, type Arc, type ThemeAnalysis } from './cinematography'
+import { buildDramaticSpine } from './narrativeSpine'
+import { NARRATIVE_METHOD, buildNarrativeBlueprint } from './narrativeLogic'
 import { isConcreteNoun, isFixedObject, isLiquidOrSoftSurface } from './wordClass'
 import {
-  buildThemeSupplementPool, classifyKeywordAngle, deriveAnchoredKeywords, isElementRelevant, isNearDuplicate, splitKeywords,
-  type KeywordAngle,
+  buildThemeSupplementPool, deriveAnchoredKeywords, isElementRelevant, isNearDuplicate, splitKeywords,
 } from './suggestions'
 import {
   analyzeElementRoles,
@@ -23,7 +24,6 @@ import {
   type ScriptRuleAudit,
 } from './scriptRules'
 import { sanitizeVisualDescription, visualSimilarity } from './visualSanity'
-import { buildDramaticSpine, keywordUsage } from './narrativeSpine'
 import type { ResearchBundle } from './scriptResearch'
 import type { VideoCategoryProfile } from './videoCategories'
 import {
@@ -378,26 +378,6 @@ const RESULT_BY_STAGE: Record<Stage, string> = {
   settle: '{focus}与{core}各自安稳，{action}留下的细痕还在原处',
 }
 
-// 四幕剧情骨架：明确每幕要发生的事件，保证剧本有起承转合与因果递进
-const ACT_EVENT: Record<Arc, { char: string; nochar: string }> = {
-  opening: {
-    char: '在{setting}中确认{core}的位置，{subject}由外向内靠近，{action}的起点由此显现',
-    nochar: '{setting}的入口与{core}的相对位置先被交代，{focus}留在近处，{action}的起点埋在陈设之间',
-  },
-  development: {
-    char: '{subject}围绕{core}逐步推进{action}，先接近{focus}，再与{support}发生接触，线索层层叠加',
-    nochar: '围绕{core}的{action}沿{setting}逐步展开，{focus}与{support}的前后位置发生变化，线索依次显露',
-  },
-  climax: {
-    char: '{subject}在{core}处正面推动{action}，直接作用于{focus}，{support}紧邻其侧，冲突抵达最紧绷处',
-    nochar: '{core}与{focus}在画面中心骤然交汇，{support}随之移位，{action}在{setting}中抵达最紧绷的状态',
-  },
-  ending: {
-    char: '{subject}放缓动作，将{focus}安置回{core}旁，{action}落定，{setting}回到安静',
-    nochar: '{focus}与{support}各归其位，{core}留在{setting}原处，{action}的痕迹沉淀在物件表面',
-  },
-}
-
 // 景别取景骨架：每级 2 套变体轮换，规定镜框范围与主体占比，措辞确定不模糊
 const FRAME_BY_SIZE: Record<ShotSize, { char: string[]; nochar: string[] }> = {
   大远景: {
@@ -692,44 +672,49 @@ export function buildScriptPlan(
   const sequence = buildFocusSequence(safeItems, analysis.coreObject, count, seed)
   const timeList = durations && durations.length === count ? durations : Array.from({ length: count }, () => 4)
 
-  // 戏剧骨架：以主题矛盾驱动「目标 → 阻力 → 动作 → 结果 → 新变化」，单关键词也能形成完整因果链
-  const spine = buildDramaticSpine(params, analysis, count, arcs, selected)
+  // 叙事逻辑引擎：以因果、信息递进与伏笔回收驱动全片；关键词按叙事功能落位，不按镜头配额硬塞
+  const blueprint = buildNarrativeBlueprint(params, analysis, category, count, arcs, selected)
 
-  const logline = `围绕「${params.theme}」，核心矛盾：${spine.premise}；隐含命题：${spine.question}；${analysis.coreObject}在${analysis.setting}中${analysis.coreAction}` +
+  const logline = `围绕「${params.theme}」，${blueprint.protagonistWant}；核心阻力：${blueprint.antagonisticForce}；代价：${blueprint.cost}；核心问题：${blueprint.dramaticQuestion}` +
     (analysis.specificContent ? `；具体内容要求：${analysis.specificContent}` : '') +
     (narrativeKeywords.length ? `；叙事关键词（融入动作、情绪与画面基调，不作物件名）：${narrativeKeywords.join('、')}` : '') +
-    `；叙事结构遵循「${category.label}」：${category.structureHint}`
+    `；叙事结构遵循「${category.label}」：${category.structureHint}；逻辑准则：${NARRATIVE_METHOD}`
 
+  const arcBeatIdx = (arc: Arc) => {
+    const idx = arcs.indexOf(arc)
+    return idx >= 0 ? idx : Math.floor(count / 2)
+  }
   const acts: ScriptAct[] = (['opening', 'development', 'climax', 'ending'] as Arc[]).map(arc => {
-    const event = ACT_EVENT[arc][hasCharacter ? 'char' : 'nochar']
-    let summary = fillBeatText(event, analysis, sequence.focus[0] || analysis.coreObject, sequence.supporting[0] || safeItems[0])
-    if (analysis.specificContent) summary += `；须落实：${analysis.specificContent}`
-    return { arc, summary }
+    const b = blueprint.beats[arcBeatIdx(arc)]
+    return {
+      arc,
+      summary: b ? `${b.goal}；阻力：${b.obstacle}；局面变化：${b.valueShift}` : analysis.themeAnchor,
+    }
   })
 
   const beats: ScriptBeat[] = arcs.map((arc, i) => {
     const base = polishLocalBeat(
       generateBeat(params, analysis, i, count, arc, timeList[i], sequence.focus[i], sequence.supporting[i], undefined, seed)
     )
-    const dramatic = spine.beats[i]
-    if (!dramatic) return base
+    const logical = blueprint.beats[i]
+    if (!logical) return base
     return polishLocalBeat({
       ...base,
-      focus: dramatic.focus,
-      supporting: dramatic.supporting,
-      action: dramatic.action,
-      effect: dramatic.effect,
-      cause: dramatic.cause,
-      goal: dramatic.goal,
-      consequence: dramatic.consequence,
-      themeBeat: dramatic.themeBeat,
-      keywordCue: dramatic.keywordUse || undefined,
+      focus: logical.focus,
+      supporting: logical.supporting,
+      goal: `${logical.goal}；阻力：${logical.obstacle}`,
+      action: logical.action,
+      effect: `${logical.evidence}；${logical.endState}`,
+      cause: logical.cause,
+      consequence: `${logical.valueShift}；${logical.endState}`,
+      themeBeat: `${params.theme}：${logical.valueShift}`,
+      keywordCue: logical.keywordUse || undefined,
       spineDriven: true,
     })
   })
 
-  const throughline = `起：${acts[0].summary}；承：${acts[1].summary}；转：${acts[2].summary}；合：${acts[3].summary}`
-  const validated = validateScriptPlan({ logline, throughline, source: 'local', acts, beats }, analysis, selected, params)
+  const throughline = `起：${acts[0].summary}；承：${acts[1].summary}；转：${acts[2].summary}；合：${acts[3].summary}；信息递进：${blueprint.infoOrder.slice(0, 4).join(' → ')}`
+  const validated = validateScriptPlan({ logline, throughline, source: 'local', acts, beats }, analysis, params)
   return attachRuleAudit(validated, analysis, params, selected, category.label)
 }
 
@@ -767,11 +752,10 @@ function attachRuleAudit(
   }
 }
 
-// 剧本级自检：保证主题核心贯穿、因果成链、选中事物必现且无人物模式净化，失败则整镜重生成
+// 剧本级自检：保证主题核心贯穿、因果成链且无人物模式净化，失败则整镜重生成
 function validateScriptPlan(
   plan: ScriptPlan,
   analysis: ThemeAnalysis,
-  selected: string[],
   params: GenerateParams
 ): ScriptPlan {
   const hasCharacter = params.hasCharacter ?? true
@@ -787,122 +771,23 @@ function validateScriptPlan(
     }
     if (SCRIPT_FORBIDDEN.test(`${next.action}${next.effect}${next.themeBeat}`) ||
         (!hasCharacter && PERSON_TRACE_PATTERN.test(`${next.action}${next.effect}${next.themeBeat}`)) ||
-        !next.cause.includes(next.focus)) {
+        (!next.spineDriven && !next.cause.includes(next.focus))) {
       // 文本不合规或因果断裂时，按该镜状态整镜重写，而不是局部拼接
       next = regenerateBeat(next, analysis, params, i > 0 ? beats[i - 1] : undefined, next.variant + 1)
     }
     beats.push(next)
   })
 
-  placeSelectedItems(beats, selected, analysis, params)
-  return { ...plan, beats: applyKeywordCues(beats, selected, analysis, params) }
+  // 关键词已由叙事逻辑引擎按「铺垫 → 回收」自然分配；不再按镜头配额强制每镜塞词或改写焦点
+  return { ...plan, beats: applyKeywordCues(beats) }
 }
 
-// 按关键词角度转成具体、可入画、不违反物理与剧本规则的逐镜句段，确保以正确形式体现在剧本中
-// 情绪/氛围类一律转为间距、留白、停驻与疏密等可见细节，不直接写「感到…」或抽象标签
-function keywordCueClause(
-  term: string,
-  angle: KeywordAngle,
-  beat: ScriptBeat,
-  analysis: ThemeAnalysis,
-  hasCharacter: boolean
-): string {
-  if (SCRIPT_FORBIDDEN.test(term)) return ''
-  void angle
-  return keywordUsage(term, beat.focus, beat.supporting, analysis, hasCharacter, beat.index, '轻轻挪动')
-}
-
-// 全部已选关键词按角度逐镜落位：先保证每个关键词至少有一镜承接，再按镜数轮转补充，
-// 并把句段写入剧本 effect，使审计、画面简述、画面描述与文生图提示词链路一致
-function applyKeywordCues(
-  beats: ScriptBeat[],
-  selected: string[],
-  analysis: ThemeAnalysis,
-  params: GenerateParams
-): ScriptBeat[] {
-  const cues = Array.from(new Set(selected.map(s => s.trim()).filter(Boolean)))
-    .map(term => ({ term, angle: classifyKeywordAngle(term) }))
-    .filter(c => !SCRIPT_FORBIDDEN.test(c.term))
-  if (!cues.length || !beats.length) return beats
-  const hasCharacter = params.hasCharacter ?? true
-  const out = beats.map(b => ({ ...b }))
-  const allScriptText = () => out.map(b => `${b.focus}${b.supporting}${b.action}${b.effect}${b.keywordCue || ''}`).join('；')
-
-  // 物件类关键词若已进入焦点/陪衬池则无需重复写入句段
-  const actionable = cues.filter(c =>
-    c.angle !== 'object' || !allScriptText().includes(c.term)
-  )
-  if (!actionable.length) return out
-
-  // 首轮：每个关键词至少落位到一个镜头，避免选了却没运用
-  actionable.forEach((cue, k) => {
-    const idx = Math.floor((k * out.length) / actionable.length) % out.length
-    const beat = out[idx]
-    const body = `${beat.focus}${beat.supporting}${beat.action}${beat.effect}${beat.keywordCue || ''}`
-    if (body.includes(cue.term)) return
-    const clause = keywordCueClause(cue.term, cue.angle, beat, analysis, hasCharacter)
-    if (!clause || SCRIPT_FORBIDDEN.test(clause)) return
-    out[idx] = {
-      ...beat,
-      keywordCue: clause,
-      effect: beat.effect.includes(clause) ? beat.effect : `${beat.effect}；${clause}`,
-    }
-  })
-  // 次轮：镜头多于关键词时，按镜序轮转落位其余镜头，保持叙事连贯且不堆叠同一句
-  if (out.length > actionable.length) {
-    out.forEach((beat, i) => {
-      if (beat.keywordCue) return
-      const cue = actionable[i % actionable.length]
-      const body = `${beat.focus}${beat.supporting}${beat.action}${beat.effect}`
-      if (body.includes(cue.term)) return
-      const clause = keywordCueClause(cue.term, cue.angle, beat, analysis, hasCharacter)
-      if (!clause || SCRIPT_FORBIDDEN.test(clause)) return
-      out[i] = {
-        ...beat,
-        keywordCue: clause,
-        effect: `${beat.effect}；${clause}`,
-      }
-    })
-  }
-  return out
-}
-
-// 必现事物按镜头顺序分散落位，避开相邻镜同焦点；整镜重写以保证动作与物件属性一致
-function placeSelectedItems(
-  beats: ScriptBeat[],
-  selected: string[],
-  analysis: ThemeAnalysis,
-  params: GenerateParams
-): void {
-  const hasCharacter = params.hasCharacter ?? true
-  // 仅纳入经规则分析可自然融入的元素；无法自然融入者记录原因，不强行加入
-  const usable = analyzeElementRoles(selected, analysis, params, beats.length)
-    .filter(r => r.included).map(r => r.element)
-  usable.forEach((item, k) => {
-    if (!isConcreteNoun(item) || (!hasCharacter && PERSON_TRACE_PATTERN.test(item)) || !beats.length) return
-    const baseIdx = Math.min(beats.length - 1, Math.floor(((k + 0.5) * beats.length) / selected.length))
-    const order = Array.from({ length: beats.length }, (_, d) => {
-      const forward = baseIdx + d
-      const backward = baseIdx - d
-      return [forward, backward].filter(idx => idx >= 0 && idx < beats.length)
-    }).flat()
-    let placed = false
-    for (const idx of order) {
-      const b = beats[idx]
-      const prevFocus = idx > 0 ? beats[idx - 1].focus : ''
-      const nextFocus = idx + 1 < beats.length ? beats[idx + 1].focus : ''
-      if (`${b.focus}${b.supporting}${b.action}${b.effect}`.includes(item)) { placed = true; break }
-      if (item === prevFocus || item === nextFocus || item === b.supporting) continue
-      beats[idx] = regenerateBeat({ ...b, focus: item }, analysis, params, idx > 0 ? beats[idx - 1] : undefined, b.variant + 1)
-      placed = true
-      break
-    }
-    // 仅当所有镜头的相邻焦点都被占用时，作为陪衬物件写入并整镜重写
-    if (!placed && !isFixedObject(item) && !isLiquidOrSoftSurface(item) && item !== beats[baseIdx].focus) {
-      const b = beats[baseIdx]
-      beats[baseIdx] = regenerateBeat({ ...b, supporting: item }, analysis, params, baseIdx > 0 ? beats[baseIdx - 1] : undefined, b.variant + 1)
-    }
-  })
+// 仅保留叙事逻辑引擎按「铺垫 → 回收」分配的关键词句段；不再按镜头配额逐镜轮转塞词
+function applyKeywordCues(beats: ScriptBeat[]): ScriptBeat[] {
+  return beats.map(b => ({
+    ...b,
+    keywordCue: b.keywordCue && !SCRIPT_FORBIDDEN.test(b.keywordCue) ? b.keywordCue : undefined,
+  }))
 }
 
 function regenerateBeat(
@@ -1286,8 +1171,7 @@ function applyRuleFixes(
   plan: ScriptPlan,
   issues: ScriptAuditIssue[],
   analysis: ThemeAnalysis,
-  params: GenerateParams,
-  selected: string[]
+  params: GenerateParams
 ): ScriptPlan {
   const beats = plan.beats.map(b => ({ ...b }))
   const fixParams: GenerateParams = issues.some(i => i.category === '人物设置')
@@ -1338,7 +1222,7 @@ function applyRuleFixes(
   beats.forEach((b, i) => {
     if (i > 0) beats[i] = { ...b, cause: `承接上镜${beats[i - 1].focus}的结果：${beats[i - 1].consequence}` }
   })
-  return validateScriptPlan({ ...plan, beats }, analysis, selected, fixParams)
+  return validateScriptPlan({ ...plan, beats }, analysis, fixParams)
 }
 
 // 按生成规则检查并修改剧本：最多 2 轮、每轮最多处理最重要的 3 个问题，无明显改进即停止
@@ -1424,8 +1308,7 @@ function polishScriptPlan(
     }
     return beat
   })
-  placeSelectedItems(beats, selected, analysis, params)
-  let current = validateScriptPlan({ ...plan, beats }, analysis, selected, params)
+  let current = validateScriptPlan({ ...plan, beats }, analysis, params)
   const elements = analyzeElementRoles(selected, analysis, params, beats.length)
 
   // 检查 → 修改：严格限制 2 轮 × 3 个最重要问题，无明显改进或仍失败即停止
@@ -1441,7 +1324,7 @@ function polishScriptPlan(
       break
     }
     const before = current.beats.map(b => `${b.action}|${b.effect}|${b.themeBeat}`).join('')
-    current = applyRuleFixes(current, fixable, analysis, params, selected)
+    current = applyRuleFixes(current, fixable, analysis, params)
     const after = current.beats.map(b => `${b.action}|${b.effect}|${b.themeBeat}`).join('')
     rounds++
     found.slice(0, MAX_ISSUES_PER_ROUND).forEach(item =>

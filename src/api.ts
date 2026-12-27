@@ -16,6 +16,7 @@ import {
   resolveShotCount,
 } from './utils/storyboardEngine'
 import { buildScriptPlan } from './utils/scriptPlanner'
+import { normalizeThemeAnalysis } from './utils/narrativeLogic'
 import { runScriptPipeline, runStoryboardPipeline } from './utils/stagePipeline'
 import { researchForScript, researchForStoryboard, researchSelectedKeywords } from './utils/scriptResearch'
 import {
@@ -128,7 +129,11 @@ async function generateWithQualityCore(
 
   report('正在解析主题与构思剧本结构', 8)
   await sleep(280)
-  const { analysis, profile, category } = prepareGeneration(params)
+  const prepared = prepareGeneration(params)
+  const profile = prepared.profile
+  const category = prepared.category
+  // 先纠正主题分析中的核心物件/动作/场景，避免整句广告语成为贯穿全片的「物件」
+  const analysis = normalizeThemeAnalysis(prepared.analysis, params, params.selectedSuggestions || [])
   // 剧本阶段联网：检索主题与具体内容的具象资料，支撑剧本构思
   let scriptResearchBase = { context: '', nouns: [] as string[] }
   try {

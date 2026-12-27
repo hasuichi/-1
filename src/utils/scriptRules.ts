@@ -169,7 +169,7 @@ export function analyzeElementRoles(
   })
 }
 
-// 逐镜元素覆盖：保证平均每个分镜至少有一个具象元素，并说明跨镜复用的逻辑理由
+// 逐镜元素分布说明：记录每镜焦点与跨镜复用的叙事理由，不要求每镜塞入固定数量关键词
 export function buildElementCoverage(
   plan: ScriptPlan,
   analysis: ThemeAnalysis

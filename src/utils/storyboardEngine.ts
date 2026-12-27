@@ -367,19 +367,11 @@ export function createDraftStoryboard(
   ;[analysis.coreObject, ...analysis.specificItems, ...objectKeywords, ...extras].forEach(item => {
     if (isConcreteNoun(item) && !isNearDuplicate(item, featuredItems)) featuredItems.push(item)
   })
-  // 将必须出现的具象物件均匀分配到不同镜头，保证每个至少出现一次
+  // 去重兜底用的物件备选：仅在描述重复时按叙事位置替换，不强制每镜分配关键词
   const forcedPropByShot: Array<string | undefined> = Array.from({ length: count }, () => undefined)
   objectKeywords.forEach((item, k) => {
     const idx = Math.min(count - 1, Math.floor(((k + 0.5) * count) / Math.max(1, objectKeywords.length)))
     forcedPropByShot[idx] = item
-  })
-  analysis.specificItems.forEach((item, k) => {
-    const idx = (Math.floor(count * 0.25) + k * 2 + 1) % count
-    if (!forcedPropByShot[idx]) forcedPropByShot[idx] = item
-  })
-  extras.forEach((item, k) => {
-    const idx = (Math.floor(count * 0.35) + k * 2) % count
-    if (!forcedPropByShot[idx]) forcedPropByShot[idx] = item
   })
 
   // 先静默完成剧本规划，再生成简单易懂的画面简述，并让景别 / 运镜 / 光线主动适应画面
@@ -575,8 +567,8 @@ export function refineStoryboard(
             seed: sb.globalVisual.seed,
             offset: i,
             usedSignatures: new Set(),
-            featuredItems: Array.from(new Set([analysis.coreObject, ...analysis.specificItems, ...sb.meta.selectedSuggestions])),
-            forcedProp: sb.meta.selectedSuggestions[i % Math.max(1, sb.meta.selectedSuggestions.length)],
+            featuredItems: Array.from(new Set([analysis.coreObject, ...analysis.specificItems, ...analysis.props])),
+            forcedProp: undefined,
           }).description
         visualRebuilt = true
       }
