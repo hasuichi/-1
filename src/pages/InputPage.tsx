@@ -92,6 +92,7 @@ export default function InputPage({ onSuccess }: Props) {
   const seenKeywordsRef = useRef<string[]>([])
   const lastRefreshRef = useRef(0)
   const lastContextRef = useRef('')
+  const lastThemeRef = useRef('')
 
   const updateScriptModel = (patch: Partial<ScriptModelConfig>) => {
     setScriptModelConfig(prev => {
@@ -129,7 +130,8 @@ export default function InputPage({ onSuccess }: Props) {
   const baseRoundItems = getSuggestionRound(suggestionPool, suggestionRound)
   const maxSuggestionPicks = Math.min(20, Math.max(8, Math.floor(maxShotsByDuration)))
   const customAddedThisRoundCount = customAddedThisRound.length
-  const roundItems = [...baseRoundItems, ...customAddedThisRound]
+  // 已选关键词始终并入当前可见列表：重新检索、换一个或加载失败时都不会视觉消失
+  const roundItems = Array.from(new Set([...baseRoundItems, ...customAddedThisRound, ...selectedSuggestions]))
   const cleanTheme = theme.trim()
 
   useEffect(() => {
@@ -138,24 +140,27 @@ export default function InputPage({ onSuccess }: Props) {
       seenKeywordsRef.current = []
       lastRefreshRef.current = 0
       lastContextRef.current = ''
+      lastThemeRef.current = ''
       setWebSuggestionPool([])
       setSuggestionsLoading(false)
       setSuggestionsError('')
       return
     }
-    const contextKey = `${cleanTheme}|${themeCore.coreObject}|${themeCore.coreAction}|${specificContent.trim()}|${mood.trim()}`
+    const themeKey = `${cleanTheme}|${themeCore.coreObject}|${themeCore.coreAction}`
+    const contextKey = `${themeKey}|${specificContent.trim()}|${mood.trim()}`
+    const themeChanged = lastThemeRef.current !== themeKey
     const contextChanged = lastContextRef.current !== contextKey
     const refreshChanged = lastRefreshRef.current !== suggestionRefresh
+    lastThemeRef.current = themeKey
     lastContextRef.current = contextKey
     lastRefreshRef.current = suggestionRefresh
     const isRefresh = refreshChanged && !contextChanged
-    if (contextChanged) {
+    // 仅主题本身变化时重建词池；已选关键词与自添创意种子始终保留
+    if (themeChanged) {
       seenKeywordsRef.current = []
       setWebSuggestionPool([])
-      setSelectedSuggestions([])
-      setCustomAddedThisRound([])
-      setCreativeSeeds([])
       setSuggestionRound(0)
+      setSuggestionsError('')
     }
     const controller = new AbortController()
     suggestionAbortRef.current = controller
@@ -172,16 +177,15 @@ export default function InputPage({ onSuccess }: Props) {
         const fresh = pool.filter(item => !seenKeywordsRef.current.includes(item))
         seenKeywordsRef.current = Array.from(new Set([...seenKeywordsRef.current, ...pool]))
         if (!fresh.length) {
-          setSuggestionsError('本轮未检索到新的关键词，请再点「重新检索」或自行添加')
+          setSuggestionsError('本轮未检索到新的关键词，已保留原有词池与已选关键词，请再点「重新检索」或自行添加')
           return
         }
         setWebSuggestionPool(prev => Array.from(new Set([...prev, ...fresh])))
         setSuggestionRound(0)
-        setCustomAddedThisRound([])
-        if (isRefresh) showToast(`重新检索到 ${fresh.length} 个不同关键词`)
+        if (isRefresh) showToast(`重新检索到 ${fresh.length} 个不同关键词，已选关键词保持不变`)
       } catch {
         if (!controller.signal.aborted) {
-          setSuggestionsError('联网检索暂不可用，请检查网络后点「重新检索」；或直接自行添加关键词（无需联网）')
+          setSuggestionsError('联网检索暂不可用，已保留原有词池与已选关键词；可点「重新检索」或直接自行添加')
         }
       } finally {
         if (!controller.signal.aborted) setSuggestionsLoading(false)
@@ -195,15 +199,7 @@ export default function InputPage({ onSuccess }: Props) {
 
   const handleThemeChange = (value: string) => {
     setTheme(value)
-    setSuggestionRound(0)
     setCustomSuggestion('')
-    setCustomAddedThisRound([])
-    setCreativeSeeds([])
-    setSelectedSuggestions([])
-    setEnrichSuggestions(false)
-    seenKeywordsRef.current = []
-    lastContextRef.current = ''
-    setWebSuggestionPool([])
     setSuggestionsError('')
   }
 
@@ -618,7 +614,6 @@ export default function InputPage({ onSuccess }: Props) {
                   type="button"
                   onClick={() => {
                     setSuggestionRound(r => r + 1)
-                    setCustomAddedThisRound([])
                     setCustomSuggestion('')
                   }}
                   disabled={suggestionsLoading || !roundItems.length}
@@ -669,8 +664,8 @@ export default function InputPage({ onSuccess }: Props) {
                 {suggestionsError}
               </div>
             )}
-            {!suggestionsLoading && !suggestionsError && (
-              <div className="flex flex-wrap gap-2">
+            {roundItems.length > 0 && (
+              <div className={`flex flex-wrap gap-2 ${suggestionsLoading ? 'opacity-60' : ''}`}>
                 {roundItems.map(item => {
                   const active = selectedSuggestions.includes(item)
                   return (
@@ -723,16 +718,27 @@ export default function InputPage({ onSuccess }: Props) {
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
-              <span className="text-[11px] text-muted">
-                已选 {selectedSuggestions.length}/{maxSuggestionPicks}：
-                {selectedSuggestions.length ? selectedSuggestions.join('、') : '尚未选择'}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                <span>已选 {selectedSuggestions.length}/{maxSuggestionPicks}（重新检索后保持不变）：</span>
+                {selectedSuggestions.length ? selectedSuggestions.map(item => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => toggleSuggestion(item)}
+                    title="点击取消该关键词"
+                    className="rounded-full bg-primary/20 border border-primary/40 px-2 py-0.5 text-blue-200 hover:bg-primary/35 transition-colors"
+                  >
+                    {item} ×
+                  </button>
+                )) : <span>尚未选择</span>}
+              </div>
               <div className="flex flex-wrap gap-2">
                 {selectedSuggestions.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedSuggestions([])
+                      setCustomAddedThisRound([])
                     }}
                     className="text-[11px] text-muted hover:text-white"
                   >
