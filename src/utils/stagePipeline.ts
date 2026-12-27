@@ -100,8 +100,15 @@ async function runStage(
   options.onStage?.(`${label}：生成 3 个策略候选并择优`)
   const candidates: Candidate[] = []
   for (const strategy of STRATEGIES) {
-    const data = await requestStructured(stage, { ...ctx, strategy: strategy.name }, options)
-    candidates.push({ data, strategy: strategy.name, score: scoreCandidate(stage, data), review: null, issues: [] })
+    try {
+      const data = await requestStructured(stage, { ...ctx, strategy: strategy.name }, options)
+      candidates.push({ data, strategy: strategy.name, score: scoreCandidate(stage, data), review: null, issues: [] })
+    } catch {
+      // 单个策略失败（限流/超时/格式异常）不中断整阶段，其余候选继续
+    }
+  }
+  if (!candidates.length) {
+    throw new Error(`${label}：3 个策略候选均未成功`)
   }
   let best = candidates.sort((a, b) => b.score - a.score)[0]
 
@@ -117,17 +124,21 @@ async function runStage(
       ...(firstReview?.issues || []),
       ...(ctx.feedback ? [ctx.feedback] : []),
     ].join('；') || '按全部硬性规范逐条复核并改写'
-    const fixed = await requestStructured(stage, { ...ctx, strategy: best.strategy, feedback }, options)
-    const secondReview = await reviewCandidate(stage, fixed, options, feedback)
-    const fixedScore = scoreCandidate(stage, fixed, secondReview)
-    rewritten = true
-    appendStageVersion(runId, {
-      stage, strategy: best.strategy, temperature: STAGE_TEMPERATURE[stage],
-      reviewedScore: firstReview?.total ?? null, rewritten: false, payload: best.data,
-    })
-    best = {
-      data: fixed, strategy: best.strategy, score: fixedScore,
-      review: secondReview, issues: secondReview?.issues || [],
+    try {
+      const fixed = await requestStructured(stage, { ...ctx, strategy: best.strategy, feedback }, options)
+      const secondReview = await reviewCandidate(stage, fixed, options, feedback)
+      const fixedScore = scoreCandidate(stage, fixed, secondReview)
+      rewritten = true
+      appendStageVersion(runId, {
+        stage, strategy: best.strategy, temperature: STAGE_TEMPERATURE[stage],
+        reviewedScore: firstReview?.total ?? null, rewritten: false, payload: best.data,
+      })
+      best = {
+        data: fixed, strategy: best.strategy, score: fixedScore,
+        review: secondReview, issues: secondReview?.issues || [],
+      }
+    } catch {
+      // 重写失败时保留已通过 Schema 校验的最佳候选
     }
   }
   const version = appendStageVersion(runId, {

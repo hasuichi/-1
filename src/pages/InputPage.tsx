@@ -132,6 +132,11 @@ export default function InputPage({ onSuccess }: Props) {
   const customAddedThisRoundCount = customAddedThisRound.length
   // 已选关键词始终并入当前可见列表：重新检索、换一个或加载失败时都不会视觉消失
   const roundItems = Array.from(new Set([...baseRoundItems, ...customAddedThisRound, ...selectedSuggestions]))
+  const allKnownKeywords = Array.from(new Set([...roundItems, ...suggestionPool, ...creativeSeeds]))
+  const typedKeyword = customSuggestion.trim()
+  const typedMatches = typedKeyword
+    ? allKnownKeywords.filter(item => item.includes(typedKeyword)).slice(0, 6)
+    : []
   const cleanTheme = theme.trim()
 
   useEffect(() => {
@@ -215,14 +220,33 @@ export default function InputPage({ onSuccess }: Props) {
     setSelectedSuggestions(prev => [...prev, item])
   }
 
+  const selectExistingKeyword = (item: string) => {
+    if (selectedSuggestions.includes(item)) {
+      showToast(`「${item}」已在已选列表中`)
+    } else if (selectedSuggestions.length >= maxSuggestionPicks) {
+      showToast(`考虑脚本生成可行性，最多挑选 ${maxSuggestionPicks} 个关键词`)
+      return
+    } else {
+      setSelectedSuggestions(prev => [...prev, item])
+      showToast(`已直接选中「${item}」`)
+    }
+    setCustomSuggestion('')
+  }
+
   const addCustomSuggestion = () => {
     const val = customSuggestion.trim()
     if (val.length < 1 || val.length > 24) {
       showToast('请输入 1–24 字的创意关键词')
       return
     }
-    if (roundItems.includes(val)) {
-      showToast('本轮已存在该关键词，可直接点选')
+    // 输入内容已在选项或词池中：直接选中，而不是只提示「可自行点选」
+    const exact = allKnownKeywords.find(item => item === val)
+    if (exact) {
+      selectExistingKeyword(exact)
+      return
+    }
+    if (typedMatches.length === 1) {
+      selectExistingKeyword(typedMatches[0])
       return
     }
     if (selectedSuggestions.includes(val)) {
@@ -328,12 +352,11 @@ export default function InputPage({ onSuccess }: Props) {
       return
     }
     const model = scriptModelConfig
-    const modelReady = Boolean(model.enabled && model.apiKey.trim() && model.model.trim())
+    const modelReady = Boolean(model.enabled && (model.apiKey.trim() || import.meta.env.VITE_LLM_API_KEY?.trim()) && model.model.trim())
     const needsModel = model.enabled && (model.useForScript !== false || Boolean(model.useForStoryboard))
+    // 未填 Key 不阻断生成：自动改用本地引擎，用户可随时补填 Key 启用外接模型
     if (needsModel && !modelReady) {
-      setScriptModelOpen(true)
-      setError('已启用外接 AI 写作：请填写接口地址、模型名称与 API Key；若不需要可关闭对应开关改用本地生成')
-      return
+      showToast('未填写外接模型 API Key，已自动改用本地引擎生成；可在「外接 AI 写作」中补填')
     }
 
     const params: GenerateParams = {
@@ -363,15 +386,20 @@ export default function InputPage({ onSuccess }: Props) {
 
     setSubmitting(true)
     setProgress({ stage: '准备生成', percent: 0 })
-    const res = await generateStoryboard(params, p => setProgress(p))
-    setSubmitting(false)
-    setProgress(null)
-
-    if (!res.ok || !res.data) {
-      setError(res.error || '分镜生成失败，请重试')
-      return
+    try {
+      const res = await generateStoryboard(params, p => setProgress(p))
+      setSubmitting(false)
+      setProgress(null)
+      if (!res.ok || !res.data) {
+        setError(res.error || '分镜生成失败，请重试')
+        return
+      }
+      onSuccess(res.data, params)
+    } catch (e) {
+      setSubmitting(false)
+      setProgress(null)
+      setError(e instanceof Error ? e.message : '分镜生成失败，请重试')
     }
-    onSuccess(res.data, params)
   }
 
   return (
@@ -695,7 +723,7 @@ export default function InputPage({ onSuccess }: Props) {
                   }
                 }}
                 maxLength={24}
-                placeholder={`自行添加创意关键词（无需相关度查验，直接开拓检索角度，如工厂/质检/草原/泉水）`}
+                placeholder={`输入已有关键词可直接点选，或添加新创意词（无需相关度查验，如工厂/质检/草原/泉水）`}
                 aria-label="自行添加创意关键词"
                 className="flex-1 min-w-[180px] rounded-lg bg-bg/80 border border-border px-3 py-1.5 text-xs text-white placeholder:text-muted/60 focus:outline-none focus:border-primary/60"
               />
@@ -708,6 +736,22 @@ export default function InputPage({ onSuccess }: Props) {
                 ＋ 添加关键词（{customAddedThisRoundCount}/{maxSuggestionPicks}）
               </button>
             </div>
+            {typedMatches.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-muted">选项中已有匹配词，点击直接选中：</span>
+                {typedMatches.map(item => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => selectExistingKeyword(item)}
+                    className={`px-2.5 py-1 rounded-full text-xs transition-colors ${pillClass(selectedSuggestions.includes(item))}`}
+                    title={selectedSuggestions.includes(item) ? '已在已选列表中' : '点击直接选中该关键词'}
+                  >
+                    {selectedSuggestions.includes(item) ? '✓ ' : '+ '}{item}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="text-[11px] text-muted">
               自添关键词不查验相关度，会直接并入创意角度引导联网检索；广告类主题将自动按品牌、材质、原料、款式、功能、体验、品控与创意意象多角度展开
             </div>

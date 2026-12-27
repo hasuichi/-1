@@ -15,6 +15,7 @@ export interface KeywordResearch {
   context: string
   usageNotes: string[]
   checked: string[]
+  offlineFallback?: boolean
 }
 
 async function runQueries(
@@ -105,7 +106,8 @@ export async function researchSelectedKeywords(
       detail: batch[0],
     })
   }
-  if (!succeeded) throw new Error('已选关键词联网核验失败，请检查网络后重试（必须联网确认关键词的正确用法）')
+  // 联网不可达时不阻断生成：仍以本地词性规则给出正确用法，由上层提示已降级
+  const offlineFallback = !succeeded
 
   const usageNotes = terms.map(term => {
     const angle = classifyKeywordAngle(term)
@@ -122,7 +124,7 @@ export async function researchSelectedKeywords(
   // 联网释义只取短标题，作为词义与搭配的真实参考，不引入与主题无关的新物件
   const hints = Array.from(new Set(collected.map(r => r.title.trim()).filter(t => t.length >= 3 && t.length <= 24))).slice(0, 6)
   const context = hints.length ? `关键词联网词义参考：${hints.join('；')}` : ''
-  return { context, usageNotes, checked: terms }
+  return { context, usageNotes, checked: terms, offlineFallback }
 }
 
 // 分镜阶段联网：检索分类构图与画面细节资料，修正画面描述用词与具体效果

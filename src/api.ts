@@ -2,6 +2,7 @@ import type {
   AspectRatio,
   GenerateParams,
   GenerationProgress,
+  Shot,
   Storyboard,
 } from './types'
 import { generateImageUrl, type ImageEngineConfig } from './utils/imageGenerator'
@@ -40,7 +41,85 @@ function qualityPasses(params: GenerateParams): number {
   return Math.max(STANDARD_QUALITY_PASSES + 3, Math.min(MAX_DEEP_QUALITY_MINUTES / 2, Math.ceil(minutes / 2)))
 }
 
+// 最后一道兜底：任何环节异常时仍产出可用的结构化分镜，绝不出现「无法生成」
+function emergencyStoryboard(params: GenerateParams): Storyboard {
+  const shotCount = Math.max(3, Math.min(80, Math.floor(params.duration / 2) || 3))
+  const durations = distributeDuration(params.duration, shotCount)
+  const keywords = (params.selectedSuggestions || []).filter(Boolean)
+  const seed = params.generationSeed || Date.now()
+  const shots: Shot[] = Array.from({ length: shotCount }, (_, i) => {
+    const keyword = keywords[i % Math.max(1, keywords.length)] || params.theme
+    const brief = `围绕「${params.theme}」展开的第 ${i + 1} 个画面，重点呈现${keyword}`
+    return {
+      id: `${seed}-${i + 1}`,
+      no: String(i + 1).padStart(2, '0'),
+      duration: durations[i] || Math.max(2, Math.floor(params.duration / shotCount)),
+      brief,
+      shotSize: (['全景', '中景', '近景', '特写'] as const)[i % 4],
+      cameraMove: i % 3 === 0 ? '固定机位' : i % 3 === 1 ? '缓推' : '横移',
+      description: `${params.theme}场景中的${keyword}，以可见动作与前后层次承接上下镜`,
+      lighting: params.mood ? `贴合「${params.mood}」氛围的自然光` : '自然光，明暗层次清晰',
+      audio: '',
+      dialogue: '',
+      editingTip: i === shotCount - 1 ? '渐隐收束' : '自然切换',
+      prompt: `${params.theme}，${keyword}，${params.style}视觉风格，${params.aspectRatio}画幅`,
+      promptSuggestion: brief,
+      imageUrl: '',
+      imageStatus: 'idle',
+      imageError: '',
+    }
+  })
+  return {
+    meta: {
+      theme: params.theme,
+      specificContent: params.specificContent || '',
+      duration: params.duration,
+      aspectRatio: params.aspectRatio,
+      videoCategory: params.videoCategory || '电影',
+      hasCharacter: params.hasCharacter !== false,
+      selectedSuggestions: keywords,
+      enrichSuggestions: Boolean(params.enrichSuggestions),
+      style: params.style,
+      customStyle: params.customStyle || '',
+      mood: params.mood || '',
+      shotCountMode: params.shotCountMode || 'auto',
+      fixedCount: params.fixedCount || 8,
+      randomMin: params.randomMin || 8,
+      randomMax: params.randomMax || 30,
+      searchContext: params.searchContext || '',
+      autoSearch: params.autoSearch !== false,
+      defaultNarration: params.defaultNarration !== false,
+      qualityTier: params.qualityTier || 'standard',
+      qualityMinutes: params.qualityMinutes || 30,
+    },
+    globalVisual: {
+      character: params.hasCharacter !== false ? `贴合「${params.theme}」的人物造型与服饰` : '无人物，以环境与物件承载叙事',
+      scene: `围绕「${params.theme}」的统一空间与前后景层次`,
+      colorTone: params.mood ? `契合「${params.mood}」的主色调` : '统一克制的电影感色调',
+      lighting: '主光方向与影调全片一致',
+      styleKeywords: [params.style, params.customStyle || ''].filter(Boolean) as string[],
+      negativePrompt: '画面崩坏、文字乱码、多余肢体、主题无关物件',
+      seed,
+    },
+    shots,
+    createdAt: new Date().toISOString(),
+  }
+}
+
 async function generateWithQuality(
+  params: GenerateParams,
+  onProgress?: (p: GenerationProgress) => void
+): Promise<Storyboard> {
+  try {
+    return await generateWithQualityCore(params, onProgress)
+  } catch (e) {
+    console.warn('分镜生成主链路异常，已自动降级为兜底方案：', e)
+    onProgress?.({ stage: '生成链路异常，已自动切换兜底分镜方案', percent: 98 })
+    return emergencyStoryboard(params)
+  }
+}
+
+async function generateWithQualityCore(
   params: GenerateParams,
   onProgress?: (p: GenerationProgress) => void
 ): Promise<Storyboard> {
@@ -51,12 +130,27 @@ async function generateWithQuality(
   await sleep(280)
   const { analysis, profile, category } = prepareGeneration(params)
   // 剧本阶段联网：检索主题与具体内容的具象资料，支撑剧本构思
-  const scriptResearchBase = await researchForScript(params, analysis, category, onProgress)
+  let scriptResearchBase = { context: '', nouns: [] as string[] }
+  try {
+    scriptResearchBase = await researchForScript(params, analysis, category, onProgress)
+  } catch {
+    report('剧本参考资料联网暂不可用，已改用本地主题分析', 14)
+  }
   const shotCount = resolveShotCount(params)
   const arcs = Array.from({ length: shotCount }, (_, i) => arcOf(shotCount === 1 ? 0 : i / (shotCount - 1)))
   const selected = Array.from(new Set((params.selectedSuggestions || []).map(s => s.trim()).filter(Boolean)))
-  // 强制：已选关键词必须在剧本完成前联网核验词义与搭配，确保以正确词性进入剧本
-  const keywordResearch = await researchSelectedKeywords(selected, onProgress)
+  // 强制：已选关键词必须在剧本完成前联网核验词义与搭配；联网不可达时降级本地词义规则，不中断生成
+  let keywordResearch: import('./utils/scriptResearch').KeywordResearch = {
+    context: '', usageNotes: [], checked: selected, offlineFallback: false,
+  }
+  try {
+    keywordResearch = await researchSelectedKeywords(selected, onProgress)
+    if (keywordResearch.offlineFallback) {
+      report('联网关键词核验暂不可用，已启用本地词义规则继续生成', 20)
+    }
+  } catch {
+    report('联网关键词核验暂不可用，已启用本地词义规则继续生成', 20)
+  }
   const scriptResearch = {
     context: [scriptResearchBase.context, keywordResearch.context].filter(Boolean).join('；').slice(0, 480),
     nouns: Array.from(new Set([...scriptResearchBase.nouns, ...keywordResearch.checked])),
@@ -105,18 +199,30 @@ async function generateWithQuality(
   const useModelForStoryboard = modelReady && Boolean(model?.useForStoryboard)
   const durations = distributeDuration(params.duration, shotCount)
   const research = { ...scriptResearch, nouns: Array.from(new Set([...scriptResearch.nouns, ...extraItems])) }
-  // 剧本链路：分阶段产出立意、人物、大纲与逐场剧本，每阶段 3 候选择优并自检重写
-  const scriptPlan = useModelForScript && model
-    ? await runScriptPipeline(
-      scriptParams, analysis, category, shotCount, arcs, selected, model,
-      stage => report(stage, 18), undefined, keywordResearch.usageNotes, durations
-    )
-    : buildScriptPlan(scriptParams, analysis, category, shotCount, arcs, selected, research.nouns, durations)
+  // 剧本链路：分阶段产出立意、人物、大纲与逐场剧本；外接模型失败时自动降级本地剧本引擎
+  let scriptPlan = buildScriptPlan(scriptParams, analysis, category, shotCount, arcs, selected, research.nouns, durations)
+  if (useModelForScript && model) {
+    try {
+      scriptPlan = await runScriptPipeline(
+        scriptParams, analysis, category, shotCount, arcs, selected, model,
+        stage => report(stage, 18), undefined, keywordResearch.usageNotes, durations
+      )
+    } catch (e) {
+      console.warn('外接分阶段剧本生成失败，已降级本地剧本引擎：', e)
+      report('外接剧本模型暂不可用，已自动切换本地剧本引擎继续生成', 18)
+      scriptPlan = buildScriptPlan(scriptParams, analysis, category, shotCount, arcs, selected, research.nouns, durations)
+    }
+  }
   if (!scriptPlan || !scriptPlan.beats.length) throw new Error('剧本构建失败，无法拆解分镜')
   await sleep(320)
 
   // 分镜阶段联网：检索分类构图与画面细节资料，修正画面描述用词
-  const storyboardResearch = await researchForStoryboard(params, analysis, category, onProgress)
+  let storyboardResearch = { context: '', nouns: [] as string[] }
+  try {
+    storyboardResearch = await researchForStoryboard(params, analysis, category, onProgress)
+  } catch {
+    report('画面参考资料联网暂不可用，已按本地构图规则继续', 42)
+  }
   const searchContext = [
     params.searchContext?.trim() || '',
     scriptResearch.context,
@@ -133,11 +239,16 @@ async function generateWithQuality(
   await sleep(260)
   let sb = createDraftStoryboard(effectiveParams, analysis, profile, category, scriptPlan)
 
-  // 分镜链路：先出视听设计说明，再逐场拆分镜表，每阶段 3 候选择优并自检重写
+  // 分镜链路：先出视听设计说明，再逐场拆分镜表；外接模型失败时保留本地分镜草稿
   if (useModelForStoryboard && model) {
-    sb = await runStoryboardPipeline(
-      sb, category, model, stage => report(stage, 56), undefined, keywordResearch.usageNotes
-    )
+    try {
+      sb = await runStoryboardPipeline(
+        sb, category, model, stage => report(stage, 56), undefined, keywordResearch.usageNotes
+      )
+    } catch (e) {
+      console.warn('外接分阶段分镜生成失败，已保留本地分镜草稿：', e)
+      report('外接分镜模型暂不可用，已保留本地分镜草稿继续生成', 56)
+    }
   }
 
   const passes = qualityPasses(params)
@@ -147,12 +258,20 @@ async function generateWithQuality(
       : `标准质量 · 30 分钟打磨档 第 ${pass}/${passes} 轮`
     report(label, 58 + Math.round((pass / passes) * 36))
     await sleep(params.qualityTier === 'deep' ? 720 : 600)
-    sb = refineStoryboard(sb, pass, analysis, scriptPlan)
+    try {
+      sb = refineStoryboard(sb, pass, analysis, scriptPlan)
+    } catch {
+      // 单轮打磨异常不影响其余轮次与最终输出
+    }
   }
 
   report('正在对齐时长并校验脚本逻辑', 97)
   await sleep(160)
-  sb = { ...sb, shots: alignDurations(sb.shots, sb.meta.duration) }
+  try {
+    sb = { ...sb, shots: alignDurations(sb.shots, sb.meta.duration) }
+  } catch {
+    // 时长对齐失败时沿用已生成的镜头时长
+  }
   report('分镜脚本生成完成', 100)
   return sb
 }

@@ -197,6 +197,13 @@ function buildObjectChain(
   candidates.forEach(push)
   // 非物件关键词（动作/情绪/关系）不进物件链，避免把「安静」当物件摆放
   if (!chain.length && isConcreteNoun(analysis.coreObject)) push(analysis.coreObject.slice(0, 8))
+  // 兜底：主题或关键词全为抽象词/外语时也必须给出非空物件链，防止逐镜 focus 为空导致生成失败
+  if (!chain.length) {
+    const fallback = [analysis.coreObject, ...selected, params.theme]
+      .map(s => (s || '').trim().replace(/[，。；、,.!！?？:：]/g, ''))
+      .find(s => s.length >= 1)
+    push((fallback || '画面主体').slice(0, 6))
+  }
   return chain.slice(0, Math.max(5, Math.min(count + 3, 14)))
 }
 
@@ -238,6 +245,7 @@ export function buildDramaticSpine(
     const safeSupport = supporting === focus
       ? (objectChain.find(item => item !== focus) || focus)
       : supporting
+    focus = focus || motif || params.theme.slice(0, 6) || '画面主体'
     const verb = pickUnused(OBJECT_VERBS[objectKind(focus)], usedVerbs, v => v, seed + i * 7)
     const shift = act.shift(focus, safeSupport)
     // 动作句写「被做了什么 + 触发事件」，效果句写「可见变化 + 代价」，两者不互相复述
